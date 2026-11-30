@@ -22,6 +22,11 @@ from PIL import Image as PILImage
 from astrbot.api import logger
 from astrbot.api.message_components import Image
 
+from ..astrbot_compat import (
+    get_provider_signature_payload,
+    is_provider_registered,
+    provider_supports_modalities,
+)
 from ..config import PACKS_DIR, PLUGIN_DATA_DIR, TEMP_DIR
 from ..utils import probability_hit
 from .auto_collect_index import AutoCollectImageIndex
@@ -261,8 +266,8 @@ class AutoCollectManager:
             return
         if (
             defer_missing_provider
-            and self.vision_provider_id
-            not in self.plugin.context.provider_manager.inst_map
+            and is_provider_registered(self.plugin.context, self.vision_provider_id)
+            is False
         ):
             self._unavailable_reason = "vision_provider_pending"
             logger.info(
@@ -278,16 +283,8 @@ class AutoCollectManager:
                 self.vision_provider_id,
             )
             return
-        provider_config = getattr(provider, "provider_config", {})
-        modalities = (
-            provider_config.get("modalities")
-            if isinstance(provider_config, dict)
-            else None
-        )
-        if (
-            isinstance(modalities, list)
-            and modalities
-            and "image" not in {str(item).strip().lower() for item in modalities}
+        if not provider_supports_modalities(
+            provider, ("image",), default_when_undeclared=True
         ):
             self._unavailable_reason = "vision_provider_not_visual"
             logger.warning(
@@ -1044,7 +1041,7 @@ class AutoCollectManager:
             if hasattr(self.plugin, "context")
             else None
         )
-        provider_config = getattr(provider, "provider_config", {})
+        provider_config = get_provider_signature_payload(provider)
         return hashlib.sha256(
             json.dumps(provider_config, sort_keys=True, default=str).encode()
         ).hexdigest()[:16]
@@ -1560,9 +1557,10 @@ class AutoCollectManager:
         if not is_safe_category_name(category):
             raise ValueError("自动收集分类名不安全")
         raw_pack_dir = PACKS_DIR / pack_id
-        if raw_pack_dir.is_symlink() or getattr(
-            raw_pack_dir, "is_junction", lambda: False
-        )():
+        if (
+            raw_pack_dir.is_symlink()
+            or getattr(raw_pack_dir, "is_junction", lambda: False)()
+        ):
             raise ValueError("自动收集目标表情包不可用")
         pack_dir = raw_pack_dir.resolve()
         packs_root = PACKS_DIR.resolve()
@@ -1575,14 +1573,16 @@ class AutoCollectManager:
         if AutoCollectManager._pack_contains_digest(pack_id, digest):
             return None
         raw_memes_dir = pack_dir / "memes"
-        if raw_memes_dir.is_symlink() or getattr(
-            raw_memes_dir, "is_junction", lambda: False
-        )():
+        if (
+            raw_memes_dir.is_symlink()
+            or getattr(raw_memes_dir, "is_junction", lambda: False)()
+        ):
             raise ValueError("自动收集表情目录不能是符号链接")
         raw_category_dir = raw_memes_dir / category
-        if raw_category_dir.is_symlink() or getattr(
-            raw_category_dir, "is_junction", lambda: False
-        )():
+        if (
+            raw_category_dir.is_symlink()
+            or getattr(raw_category_dir, "is_junction", lambda: False)()
+        ):
             raise ValueError("自动收集分类目录不能是符号链接")
         memes_root = raw_memes_dir.resolve()
         category_dir = raw_category_dir.resolve()

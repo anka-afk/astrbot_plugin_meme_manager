@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..host_compat import get_provider_model_name, provider_supports_modalities
 from ..packs.protocol import validate_pack_id
 from .caption import generate_caption
 from .index import (
@@ -145,6 +146,7 @@ class SemanticTaskManager:
 
     async def _update_state_async(self, pack_id: str, updater) -> dict[str, Any]:
         async with self._persist_lock(pack_id):
+
             def _apply() -> dict[str, Any]:
                 state = self._load_state(pack_id)
                 updated = updater(state)
@@ -728,29 +730,11 @@ class SemanticTaskManager:
             provider = None
         if provider is None:
             return details
-        provider_config = getattr(provider, "provider_config", {})
-        modalities = (
-            provider_config.get("modalities")
-            if isinstance(provider_config, dict)
-            else None
-        )
-        if isinstance(modalities, list) and modalities:
-            if "image" not in {
-                str(value or "").strip().lower() for value in modalities
-            }:
-                return details
-        model = ""
-        meta = getattr(provider, "meta", None)
-        if callable(meta):
-            try:
-                model = str(getattr(meta(), "model", "") or "")
-            except Exception:
-                model = ""
-        if not model:
-            for key in ("model", "model_name", "chat_model"):
-                if isinstance(provider_config, dict) and provider_config.get(key):
-                    model = str(provider_config[key])
-                    break
+        if not provider_supports_modalities(
+            provider, ("image",), default_when_undeclared=True
+        ):
+            return details
+        model = get_provider_model_name(provider)
         details.update({"model": model, "ready": True})
         return details
 
@@ -986,7 +970,8 @@ class SemanticTaskManager:
         caption_done = sum(
             1
             for entry_id, item in images.items()
-            if semantic_caption_is_complete(item) and str(entry_id) not in force_pending_ids
+            if semantic_caption_is_complete(item)
+            and str(entry_id) not in force_pending_ids
         )
         caption_failed = sum(
             1
@@ -2201,7 +2186,9 @@ class SemanticTaskManager:
                             raw_item,
                             vision_provider,
                             available_categories,
-                            force if force_pending_ids is None else str(digest) in force_pending_ids,
+                            force
+                            if force_pending_ids is None
+                            else str(digest) in force_pending_ids,
                             semaphore,
                         ),
                         name=f"meme-semantic:{pack_id}:{str(digest)[:12]}",

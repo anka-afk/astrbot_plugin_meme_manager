@@ -118,3 +118,20 @@ class AutoCollectStartupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.logger.warning.call_count, int(enabled))
                 self.assertFalse(self.manager._ready)
                 self.assertIsNone(self.manager._worker_task)
+
+    async def test_cold_start_without_provider_manager_resolves_directly(self):
+        provider = SimpleNamespace(modalities=("image",))
+        context = SimpleNamespace(
+            get_provider_by_id=Mock(
+                side_effect=lambda provider_id: (
+                    provider if provider_id == "vision" else None
+                )
+            )
+        )
+        self.sender.context = context
+
+        await self.sender.initialize()
+
+        context.get_provider_by_id.assert_called_once_with("vision")
+        self.assertTrue(self.manager._ready)
+        self.assertIsNotNone(self.manager._worker_task)

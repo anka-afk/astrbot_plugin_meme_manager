@@ -14,6 +14,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
+from ..host_compat import get_provider_id, get_provider_model_name
 from ..packs.protocol import validate_pack_id
 from .models import (
     REVIEW_CATEGORY,
@@ -113,39 +114,15 @@ class EmbeddingAdapter:
 
     @staticmethod
     def _read_provider_id(provider: Any) -> str:
-        meta = getattr(provider, "meta", None)
-        if callable(meta):
-            try:
-                value = getattr(meta(), "id", "")
-                if value:
-                    return str(value)
-            except Exception:
-                pass
-        config = getattr(provider, "provider_config", None)
-        if isinstance(config, dict) and config.get("id"):
-            return str(config["id"])
-        return ""
+        return get_provider_id(provider)
 
     @staticmethod
     def _read_model_name(provider: Any) -> str:
-        method = getattr(provider, "get_model", None)
-        if callable(method):
-            try:
-                value = str(method() or "")
-                if value:
-                    return value
-            except Exception:
-                pass
-        for attr in ("model_name", "model", "embed_model"):
-            value = getattr(provider, attr, None)
-            if value:
-                return str(value)
-        config = getattr(provider, "provider_config", None)
-        if isinstance(config, dict):
-            for key in ("embedding_model", "model", "model_name"):
-                if config.get(key):
-                    return str(config[key])
-        return ""
+        return get_provider_model_name(
+            provider,
+            config_keys=("embedding_model", "model", "model_name"),
+            prefer_get_model=True,
+        )
 
     @property
     def dimension(self) -> int:
@@ -523,6 +500,7 @@ async def build_index(
         raise RuntimeError("未配置 AstrBot 核心向量模型")
     faiss, np = await _run_blocking(_import_faiss_modules)
     metadata = await _run_blocking(load_metadata, pack_dir)
+
     def collect_candidates() -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
         memes_root = (Path(pack_dir).resolve() / "memes").resolve()
         collected: list[tuple[str, dict[str, Any]]] = []
@@ -539,10 +517,9 @@ async def build_index(
             ):
                 stale.append(digest)
                 continue
-            if (
-                value.get("category") == REVIEW_CATEGORY
-                or not semantic_caption_is_complete(value)
-            ):
+            if value.get(
+                "category"
+            ) == REVIEW_CATEGORY or not semantic_caption_is_complete(value):
                 continue
             if not value.get("caption") or not value.get("tags"):
                 continue

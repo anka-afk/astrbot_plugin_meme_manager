@@ -1,6 +1,7 @@
-"""尚无共享公开 API 的 AstrBot 内部依赖。
+"""尚无共享公开 API 的 AstrBot 内部依赖与宿主适配层。
 
-可选依赖采用延迟导入，避免增强功能不可用时阻止插件加载。
+可选依赖采用延迟导入，避免增强功能不可用时阻止插件加载；
+对宿主管理器与提供方内部结构的只读访问委托给 `backend.host_compat`。
 """
 
 from importlib import import_module
@@ -19,6 +20,19 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.session_waiter import SessionFilter
 
+from .backend.host_compat import (
+    can_reload_plugin,
+    get_plugin_reload_manager,
+    get_provider_id,
+    get_provider_model_name,
+    get_provider_signature_payload,
+    is_provider_registered,
+    list_personas,
+    provider_supports_modalities,
+    reload_plugin,
+    resolve_platform_name,
+)
+
 __all__ = [
     "ContextWrapper",
     "ImageURLPart",
@@ -29,13 +43,23 @@ __all__ = [
     "SessionFilter",
     "TextPart",
     "ToolCall",
+    "can_reload_plugin",
     "get_astrbot_plugin_data_path",
     "get_astrbot_temp_path",
+    "get_plugin_reload_manager",
+    "get_provider_id",
+    "get_provider_model_name",
+    "get_provider_signature_payload",
     "get_star_handlers_registry",
     "get_image_chat_routing",
     "is_aiocqhttp_message_event",
     "is_builtin_message_tool",
+    "is_provider_registered",
+    "list_personas",
+    "provider_supports_modalities",
+    "reload_plugin",
     "resolve_effective_persona_id",
+    "resolve_platform_name",
 ]
 
 
@@ -51,10 +75,10 @@ def get_star_handlers_registry():
 
 
 def get_image_chat_routing():
-    """Resolve the main agent's image routing across supported layouts.
+    """跨受支持模块布局解析主代理的图片路由函数。
 
     Returns:
-        The fallback-provider resolver and image-provider selector.
+        回退提供方解析函数与图片提供方选择函数组成的二元组。
     """
     for module_name in (
         "astrbot.core.astr_agent_runtime.main_agent.providers",
@@ -63,7 +87,7 @@ def get_image_chat_routing():
         try:
             providers = import_module(module_name)
         except ModuleNotFoundError as exc:
-            # A missing parent also means this module layout is unavailable.
+            # 父级包缺失同样说明当前布局不可用。
             if exc.name and (
                 exc.name == module_name or module_name.startswith(f"{exc.name}.")
             ):
@@ -80,13 +104,13 @@ def get_image_chat_routing():
 
 
 def is_builtin_message_tool(tool):
-    """Identify the built-in messaging tool across supported module layouts.
+    """跨受支持模块布局识别 AstrBot 内置消息工具。
 
     Args:
-        tool: The messaging tool attached to the request.
+        tool: 挂载在当前请求上的工具对象。
 
     Returns:
-        Whether the tool comes from AstrBot's built-in messaging module.
+        工具是否来自 AstrBot 内置消息工具模块。
     """
     return type(tool).__module__ in (
         "astrbot.core.astr_agent_runtime.tools.message_tools",
@@ -95,25 +119,31 @@ def is_builtin_message_tool(tool):
 
 
 async def resolve_effective_persona_id(context, event, request=None) -> str:
-    """Use the host's persona selection for the target session.
+    """使用宿主的人格解析逻辑确定目标会话的实际人格。
 
     Args:
-        context: AstrBot's plugin context.
-        event: The request or outgoing event that identifies the target session.
-        request: Current model request, if available.
+        context: AstrBot 插件上下文。
+        event: 标识目标会话的请求事件或外发事件。
+        request: 当前模型请求（若可用）。
 
     Returns:
-        The resolved persona ID, or an empty string if none was selected.
+        解析出的实际人格 ID；未选择人格或宿主不支持时返回空字符串。
     """
-    resolve_persona = context.persona_manager.resolve_selected_persona
+    persona_manager = getattr(context, "persona_manager", None)
+    resolve_persona = getattr(persona_manager, "resolve_selected_persona", None)
+    if not callable(resolve_persona):
+        return ""
     umo = event.unified_msg_origin
     options = {"umo": umo, "platform_name": event.get_platform_name()}
     if "conversation_persona_id" in signature(resolve_persona).parameters:
-        # Older AstrBot stores the persona on the conversation as well as in session config.
+        # 旧版 AstrBot 既在会话配置中保存人格，也在对话对象上保存人格。
         if request is None:
-            manager = context.conversation_manager
-            cid = await manager.get_curr_conversation_id(umo)
-            conversation = await manager.get_conversation(umo, cid) if cid else None
+            manager = getattr(context, "conversation_manager", None)
+            if manager is not None:
+                cid = await manager.get_curr_conversation_id(umo)
+                conversation = await manager.get_conversation(umo, cid) if cid else None
+            else:
+                conversation = None
         else:
             conversation = request.conversation
         options["conversation_persona_id"] = getattr(conversation, "persona_id", None)
@@ -122,13 +152,13 @@ async def resolve_effective_persona_id(context, event, request=None) -> str:
 
 
 def is_aiocqhttp_message_event(event) -> bool:
-    """Check that an event uses the OneBot serializer for outgoing messages.
+    """检查事件是否使用 OneBot 序列化器发送外发消息。
 
     Args:
-        event: The event that will send the message.
+        event: 待发送消息的事件对象。
 
     Returns:
-        Whether the event uses AstrBot's aiocqhttp adapter.
+        事件是否来自 AstrBot 的 aiocqhttp 适配器。
     """
     if event.get_platform_name() != "aiocqhttp":
         return False

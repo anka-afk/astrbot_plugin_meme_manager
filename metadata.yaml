@@ -1,5 +1,6 @@
 name: meme_manager
 display_name: 表情包管理器
+category: media
 short_desc: 集表情包管理、智能发送、语义检索与云端同步于一体
 desc: >-
   为 AstrBot 提供 WebUI 表情包管理页面、资源广场和语义检索功能，

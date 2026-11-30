@@ -34,7 +34,10 @@ from ..astrbot_compat import (
     get_image_chat_routing,
     is_aiocqhttp_message_event,
     is_builtin_message_tool,
+    list_personas,
+    provider_supports_modalities,
     resolve_effective_persona_id,
+    resolve_platform_name,
 )
 from ..backend.delivery_history import DeliveryHistory
 from ..backend.meme_parser import MemeParser
@@ -512,10 +515,8 @@ class EventHandlerMixin:
         if not persona_id:
             return ""
 
-        personas = getattr(self.context.provider_manager, "personas", []) or []
+        personas = list_personas(self.context)
         for index, persona in enumerate(personas):
-            if not isinstance(persona, dict):
-                continue
             persona_key = str(self._get_persona_key(persona, index) or "").strip()
             current_ids = {
                 str(persona.get("id") or "").strip(),
@@ -711,7 +712,10 @@ class EventHandlerMixin:
         return normalized
 
     def _find_custom_cleanup_spans(self, text: str) -> list[tuple[int, int]]:
-        if not self.content_cleanup_rule or self.content_cleanup_rule == r"&&[a-zA-Z]*&&":
+        if (
+            not self.content_cleanup_rule
+            or self.content_cleanup_rule == r"&&[a-zA-Z]*&&"
+        ):
             return []
         try:
             pattern = re.compile(self.content_cleanup_rule)
@@ -727,8 +731,7 @@ class EventHandlerMixin:
             match.span()
             for match in pattern.finditer(text)
             if not any(
-                match.start() < end and match.end() > start
-                for start, end in protected
+                match.start() < end and match.end() > start for start, end in protected
             )
         ]
 
@@ -1043,13 +1046,9 @@ class EventHandlerMixin:
         """
         if event.unified_msg_origin == str(event.source.unified_msg_origin):
             return
-        event.platform_name = ""
-        for platform in getattr(
-            getattr(self.context, "platform_manager", None), "platform_insts", []
-        ):
-            if platform.meta().id == event.session.platform_id:
-                event.platform_name = platform.meta().name
-                break
+        event.platform_name = resolve_platform_name(
+            self.context, event.session.platform_id
+        )
         event.set_extra("meme_manager_resolved_persona_id", "")
         event.set_extra("meme_manager_direct_send_attempted", False)
         event.set_extra("meme_manager_semantic_active", False)
@@ -1813,11 +1812,8 @@ class EventHandlerMixin:
                                             provider, self.context, fallback_ids
                                         ),
                                     )
-                        modalities = provider.provider_config.get("modalities")
-                        if (
-                            isinstance(modalities, list)
-                            and modalities
-                            and "tool_use" not in modalities
+                        if not provider_supports_modalities(
+                            provider, ("tool_use",), default_when_undeclared=True
                         ):
                             raise ValueError("Reply model does not support tools")
                         response = await provider.text_chat(
@@ -2557,7 +2553,9 @@ class EventHandlerMixin:
                             try:
                                 Path(final_path).unlink(missing_ok=True)
                             except OSError:
-                                logger.warning("[meme_manager] 流式语义模式清理临时 GIF 失败")
+                                logger.warning(
+                                    "[meme_manager] 流式语义模式清理临时 GIF 失败"
+                                )
             except Exception as exc:
                 logger.error("流式语义表情发送失败: %s", exc, exc_info=True)
             finally:
