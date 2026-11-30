@@ -20,6 +20,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from astrbot.api import logger
 
+from ..astrbot_compat import can_reload_plugin, list_personas, reload_plugin
 from ..backend.packs import storage as pack_storage
 from ..backend.packs.categories import CategoryManager, is_safe_category_name
 from ..backend.packs.images import (
@@ -756,6 +757,7 @@ class WebAPIMixin:
         **kwargs,
     ):
         """在整个文件快照期间阻止同一表情包启动语义任务。"""
+
         async def _execute():
             manager = getattr(self, "semantic_task_manager", None)
             locked = False
@@ -976,7 +978,9 @@ class WebAPIMixin:
             self._img_host_cleanup_task = cleanup_task
         await cleanup_task
 
-    def _finish_img_host_local_operation(self, *, skip_invalidation: bool = False) -> None:
+    def _finish_img_host_local_operation(
+        self, *, skip_invalidation: bool = False
+    ) -> None:
         active = getattr(self, "_img_host_local_operation", None)
         if not isinstance(active, dict) or active.get("finishing"):
             return
@@ -3369,9 +3373,7 @@ class WebAPIMixin:
 
             temp_dir = TEMP_DIR
             temp_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = (
-                f"import_{int(time.time() * 1000)}_{secrets.token_hex(8)}.zip"
-            )
+            safe_name = f"import_{int(time.time() * 1000)}_{secrets.token_hex(8)}.zip"
             temp_zip_path = (temp_dir / safe_name).resolve()
             await self._save_uploaded_file(archive_file, temp_zip_path)
 
@@ -4552,8 +4554,7 @@ class WebAPIMixin:
             updated = validate_settings_changes(
                 values, snapshot["fields"], data.get("changes"), self.config.schema
             )
-            manager = getattr(self.context, "_star_manager", None)
-            if manager is None:
+            if not can_reload_plugin(self.context):
                 return jsonify({"message": "暂时无法应用设置，请重载插件后重试。"}), 503
             metadata = self.context.get_registered_star(PLUGIN_NAME)
             if metadata is None or metadata.star_cls is not self:
@@ -4607,8 +4608,7 @@ class WebAPIMixin:
                 {"message": "读取或保存配置失败，请检查服务日志后重试。"}
             ), 500
         try:
-            success, _ = await manager.reload(PLUGIN_NAME)
-            if success:
+            if await reload_plugin(self.context, PLUGIN_NAME):
                 return jsonify(
                     {**snapshot, "applied": True, "message": "设置已保存并生效。"}
                 ), 200
@@ -4717,12 +4717,7 @@ class WebAPIMixin:
                     session_targets.append(target)
 
             persona_targets = []
-            personas = getattr(self.context.provider_manager, "personas", [])
-            for index, persona in enumerate(
-                personas if isinstance(personas, list) else []
-            ):
-                if not isinstance(persona, dict):
-                    continue
+            for index, persona in enumerate(list_personas(self.context)):
                 if hasattr(self, "_get_persona_key"):
                     persona_id = str(self._get_persona_key(persona, index)).strip()
                 else:
@@ -4842,7 +4837,9 @@ class WebAPIMixin:
         session_dir.mkdir(parents=True, exist_ok=True)
         return session_dir
 
-    def _runtime_backup_import_session_paths(self, session_id: str) -> tuple[Path, Path]:
+    def _runtime_backup_import_session_paths(
+        self, session_id: str
+    ) -> tuple[Path, Path]:
         normalized = str(session_id or "").strip().lower()
         if not re.fullmatch(r"[0-9a-f]{32}", normalized):
             raise ValueError("无效的备份导入会话，请重新选择备份文件")

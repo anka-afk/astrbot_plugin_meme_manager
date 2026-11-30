@@ -15,7 +15,12 @@ from astrbot.api.event.filter import EventMessageType
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.api.star import Context, Star
 
-from .astrbot_compat import ContextWrapper, get_star_handlers_registry
+from .astrbot_compat import (
+    ContextWrapper,
+    get_star_handlers_registry,
+    list_personas,
+    provider_supports_modalities,
+)
 from .backend.auto_collect import AutoCollectManager
 from .backend.decision import DecisionClient
 from .backend.manual_collect import ManualCollectManager
@@ -729,17 +734,11 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
                 if isinstance(selected, str) and selected
                 else self.context.get_using_provider(event.unified_msg_origin)
             )
-            provider_config = getattr(provider, "provider_config", {})
-            modalities = (
-                provider_config.get("modalities")
-                if isinstance(provider_config, dict)
-                else None
-            )
-            if not isinstance(modalities, list) or not modalities:
-                return not require_image_input
-            available = {str(modality or "").strip().lower() for modality in modalities}
-            return "tool_use" in available and (
-                not require_image_input or "image" in available
+            required = ("tool_use", "image") if require_image_input else ("tool_use",)
+            return provider_supports_modalities(
+                provider,
+                required,
+                default_when_undeclared=not require_image_input,
             )
         except Exception:
             return not require_image_input
@@ -1018,7 +1017,7 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
             self._reload_personas()
 
     def _get_persona_key(self, persona: dict, index: int) -> str:
-        return str(persona.get("name") or persona.get("id") or index)
+        return str(persona.get("id") or persona.get("name") or index)
 
     def _sync_persona_base_prompts(self, personas: list[dict]) -> None:
         active_keys = set()
@@ -1032,12 +1031,9 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
             del self.persona_base_prompts[key]
 
     def _apply_persona_prompts(self) -> None:
-        personas = self.context.provider_manager.personas
+        personas = list_personas(self.context)
         self._sync_persona_base_prompts(personas)
         self.sys_prompt_add = ""
-        for index, persona in enumerate(personas):
-            key = self._get_persona_key(persona, index)
-            persona["prompt"] = self.persona_base_prompts[key]
 
     def _apply_request_prompt(
         self, req: ProviderRequest, event: AstrMessageEvent | None = None
@@ -1316,7 +1312,9 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
             return dumps_result({"ok": False, "reason": "invalid_preview_arguments"})
         if isinstance(after, float):
             if not math.isfinite(after) or not after.is_integer():
-                return dumps_result({"ok": False, "reason": "invalid_preview_arguments"})
+                return dumps_result(
+                    {"ok": False, "reason": "invalid_preview_arguments"}
+                )
             after = int(after)
         if not isinstance(category, str) or after < 0:
             return dumps_result({"ok": False, "reason": "invalid_preview_arguments"})
@@ -1435,8 +1433,5 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
             await asyncio.gather(sync_monitor, return_exceptions=True)
         if getattr(self, "semantic_task_manager", None):
             await self.semantic_task_manager.close()
-        personas = self.context.provider_manager.personas
-        self._sync_persona_base_prompts(personas)
-        for index, persona in enumerate(personas):
-            key = self._get_persona_key(persona, index)
-            persona["prompt"] = self.persona_base_prompts[key]
+        if isinstance(getattr(self, "persona_base_prompts", None), dict):
+            self.persona_base_prompts.clear()

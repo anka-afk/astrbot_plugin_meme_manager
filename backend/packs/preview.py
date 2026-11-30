@@ -198,7 +198,7 @@ def discard_meme_tool_context(
                 keep = (
                     keep_successful_sends
                     and call.function.name == "send_meme"
-                    and not message._no_save
+                    and not getattr(message, "_no_save", False)
                 )
                 pending_calls[call.id].append((position, keep))
             continue
