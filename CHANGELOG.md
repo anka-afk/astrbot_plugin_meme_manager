@@ -2,6 +2,14 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.5.1
+
+- **AstrBot `v4.30.0-beta.2` 兼容适配**：在 `metadata.yaml` 中声明插件市场分类 `category: media`，便于新版插件市场分类筛选，同时保持对 AstrBot `>=4.28.2` 的兼容。
+- **只读人格快照与 ID 匹配修复**：移除插件启动、重载和卸载阶段对宿主 `provider_manager.personas` 的原地修改，改为统一读取只读人格快照并兼容 `persona_manager` 与只读对象列表；修复人格 `id` 与显示名称 `name` 不同时选包规则与缓存键错配的问题。
+- **面向 `astrbot-sdk` 的宿主适配层收口**：新增不依赖 `astrbot.core` 的 `backend/host_compat.py` 并在 `astrbot_compat.py` 重导出，统一封装提供方注册检查、模态判定、模型名/签名提取、平台名称解析（优先调用公开 `get_platform_inst`）以及插件重载逻辑；在 `tests/test_astrbot_compat.py` 增设全量生产代码 AST 边界守卫与回归测试。
+
+升级后请重载插件。已完成兼容层单元测试、核心集成与端到端流程测试及全部前端测试。
+
 ## v5.5.0
 
 - **安全与数据保护加固**：修复决策服务连通性测试在切换提供方或地址时可能携带已保存密钥的问题，并校验 Token 为合法 ASCII；将云端同步状态目录 `.sync-state` 移出 `memes/` 避免污染分类与导出包；限制 WebUI 导出路径在备份目录内，加固 GitHub 来源校验、图片替换失败保留原图、BOM / 损坏 JSON 容错以及 Windows 大小写文件名冲突保护。[#232](https://github.com/anka-afk/astrbot_plugin_meme_manager/pull/232)
