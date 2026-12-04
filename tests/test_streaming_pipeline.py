@@ -85,6 +85,7 @@ async def test_plugin_stream_delivers_without_final_decoration(
         conversation_manager=AsyncMock(),
         get_using_tts_provider_async=AsyncMock(return_value=None),
         locale=lambda umo: "zh-CN",
+        get_locale=AsyncMock(return_value="zh-CN"),
     )
     ctx = SimpleNamespace(
         astrbot_config=config, plugin_manager=SimpleNamespace(context=context)
@@ -201,7 +202,11 @@ async def test_plugin_stream_delivers_without_final_decoration(
     monkeypatch.setitem(
         star_request.star_map,
         "stream_probe",
-        SimpleNamespace(name="stream_probe", display_name="stream_probe"),
+        SimpleNamespace(
+            name="stream_probe",
+            display_name="stream_probe",
+            plugin_id="test/stream_probe",
+        ),
     )
     monkeypatch.setattr(
         decorate.star_handlers_registry,

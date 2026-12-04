@@ -158,6 +158,17 @@ def test_metadata_yaml_declares_v430_marketplace_category():
     assert metadata["short_desc"]
     assert metadata["astrbot_version"]
     assert isinstance(metadata["tags"], list) and metadata["tags"]
+    assert metadata["views"] == [{"name": "app", "title": "表情包管理"}]
+    assert (root / "pages" / "app" / "index.html").is_file()
+    try:
+        from astrbot.core.message.interactive_ui import ViewSpec
+    except ImportError:
+        pass
+    else:
+        specs = [ViewSpec.model_validate(item) for item in metadata["views"]]
+        assert [(spec.name, spec.target, spec.title) for spec in specs] == [
+            ("app", "plugin_page", "表情包管理")
+        ]
 
 
 def test_list_personas_supports_v3_v4_fallbacks_and_stays_read_only():

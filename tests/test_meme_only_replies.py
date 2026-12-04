@@ -82,7 +82,7 @@ def reply_context(tmp_path):
     sender._send_meme_image = AsyncMock()
     state = {LLM_REQUEST_ORIGIN_EXTRA_KEY: "chat"}
     event = SimpleNamespace(
-        get_extra=lambda key: state.get(key),
+        get_extra=lambda key, default=None: state.get(key, default),
         set_extra=lambda key, value: state.update({key: value}),
         get_result=lambda: state.get("result"),
         get_platform_name=lambda: "test",
@@ -159,7 +159,9 @@ async def test_qq_reply_stickers_through_pipeline(
         handler=sender._on_decorating_result_impl,
     )
     monkeypatch.setitem(
-        decorate_stage.star_map, "meme_test", SimpleNamespace(name="meme_test")
+        decorate_stage.star_map,
+        "meme_test",
+        SimpleNamespace(name="meme_test", plugin_id="test/meme_test"),
     )
     with monkeypatch.context() as patch:
         patch.setattr(
