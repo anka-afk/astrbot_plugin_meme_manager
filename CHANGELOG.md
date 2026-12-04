@@ -2,6 +2,14 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.5.2
+
+- **AstrBot `v4.30.3` 插件视图标题适配**：在 `metadata.yaml` 中声明 `views`（`name: app`、`title: 表情包管理`），使插件页面在 AstrBot `v4.30.x` 侧边栏展示「表情包管理」而非目录名 `app`，同时兼容 AstrBot `>=4.28.2`。
+- **插件页路径令牌导航加固**：在 `pages/app/shared/ui.js` 中识别 AstrBot `v4.30+` 的 `/_t/<token>/` 受限路径令牌，页面间相对跳转直接继承路径令牌，不再调用 `bridge/auth_token` 将完整管理员会话 JWT 拼入 `?asset_token=`；旧版无路径令牌环境保持原有回退逻辑，并新增前端回归测试覆盖。
+- **测试套件同步 `v4.30.3` 运行时契约**：更新 `tests/test_meme_only_replies.py`、`tests/test_streaming_pipeline.py` 与 `tests/test_astrbot_compat.py` 中的测试夹具与 `ViewSpec` 校验，在真实 AstrBot `v4.30.3` 与本地 `v4.29.x` 上通过双版本回归验证。
+
+升级后请重载插件并刷新管理页面。
+
 ## v5.5.1
 
 - **AstrBot `v4.30.0-beta.2` 兼容适配**：在 `metadata.yaml` 中声明插件市场分类 `category: media`，便于新版插件市场分类筛选，同时保持对 AstrBot `>=4.28.2` 的兼容。

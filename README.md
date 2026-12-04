@@ -244,13 +244,13 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.5.1
+当前版本：v5.5.2
 
-- 适配 AstrBot `v4.30.0-beta.2` 插件市场分类声明（`metadata.yaml` 新增 `category: media`）。
-- 移除启动与卸载阶段对宿主 `provider_manager.personas` 的原地写操作，改用只读人格快照并修复 `id` 与显示名称不同时的人格规则匹配。
-- 新增零依赖宿主适配层 `backend/host_compat.py`，统一收口对宿主管理器、提供方元数据和插件重载接口的访问，补充 AST 边界测试与兼容回归测试，为后续 `astrbot-sdk` 演进做好解耦准备。
+- 适配 AstrBot `v4.30.3` 插件视图声明：在 `metadata.yaml` 中新增 `views`（`app` → `表情包管理`），在新版侧边栏展示中文标题而非目录名 `app`，同时兼容旧版 AstrBot。
+- 优化插件页导航鉴权：在 AstrBot `v4.30+` 的 `/_t/<token>/` 受限路径下直接继承路径令牌，跳过 `bridge/auth_token` 请求，不再将完整管理员会话 JWT 拼入 URL 查询参数；旧版环境保留原有回退逻辑。
+- 同步更新流式与回复回归测试夹具，完成 AstrBot `v4.30.3` 与 `v4.29.x` 双版本及前端测试验证。
 
-升级后请重载插件。
+升级后请重载插件并刷新管理页面。
 
 完整版本记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 
