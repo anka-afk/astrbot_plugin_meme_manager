@@ -17,3 +17,6 @@ tags:
   - 图片管理
   - AI
   - WebUI
+views:
+  - name: app
+    title: 表情包管理

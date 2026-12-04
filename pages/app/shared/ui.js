@@ -35,6 +35,9 @@ if (main) {
 }
 
 let navAuthToken = "";
+function hasScopedPathToken(pathname = location.pathname) {
+  return /\/_t\/[^/]+\//.test(String(pathname || ""));
+}
 function withCurrentAuthParams(targetPath, extraParams = {}) {
   const nextUrl = new URL(targetPath, location.href);
   for (const [key, value] of new URLSearchParams(location.search)) {
@@ -49,6 +52,12 @@ function withCurrentAuthParams(targetPath, extraParams = {}) {
   return nextUrl;
 }
 async function ensureNavAuthToken() {
+  // AstrBot v4.30+ 已通过路径段 /_t/<token>/ 传递受限视图令牌，
+  // 相对跳转会自动继承该令牌，无需再把完整管理员会话 JWT 拼到查询参数。
+  if (hasScopedPathToken()) {
+    navAuthToken = "";
+    return "";
+  }
   if (navAuthToken) return navAuthToken;
   try {
     const response = await window.AstrBotPluginPage.apiGet("bridge/auth_token");
