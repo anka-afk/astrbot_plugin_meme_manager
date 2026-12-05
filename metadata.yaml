@@ -19,4 +19,4 @@ tags:
   - WebUI
 views:
   - name: app
-    title: 表情包管理
+    title: 表情包管理器
