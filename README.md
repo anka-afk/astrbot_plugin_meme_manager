@@ -244,13 +244,12 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.5.2
+当前版本：v5.5.3
 
-- 适配 AstrBot `v4.30.3` 插件视图声明：在 `metadata.yaml` 中新增 `views`（`app` → `表情包管理`），在新版侧边栏展示中文标题而非目录名 `app`，同时兼容旧版 AstrBot。
-- 优化插件页导航鉴权：在 AstrBot `v4.30+` 的 `/_t/<token>/` 受限路径下直接继承路径令牌，跳过 `bridge/auth_token` 请求，不再将完整管理员会话 JWT 拼入 URL 查询参数；旧版环境保留原有回退逻辑。
-- 同步更新流式与回复回归测试夹具，完成 AstrBot `v4.30.3` 与 `v4.29.x` 双版本及前端测试验证。
+- 修复决策后端选图时将候选对象直接写入 `questions.selection.criteria`，导致 `/v1/systemone` 返回 HTTP 422 `JEV_INVALID_REQUEST` 的问题（[#237](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/237)）：分类与语义候选均统一格式化为非空字符串选项说明。
+- 在 `backend/decision.py` 补齐客户端发送前协议校验，拦截非字符串 `criteria` 值并新增严格 `/v1/systemone` 回归测试。
 
-升级后请重载插件并刷新管理页面。
+升级后请重载插件。
 
 完整版本记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 

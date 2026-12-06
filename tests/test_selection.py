@@ -62,7 +62,11 @@ async def test_selection_maps_candidates_without_exposing_paths(
         client.evaluate.assert_not_awaited()
     else:
         state, questions = client.evaluate.await_args.args
-        assert list(questions["selection"]["criteria"]) == ["c0", "c1", "skip"]
+        criteria = questions["selection"]["criteria"]
+        assert list(criteria) == ["c0", "c1", "skip"]
+        assert all(
+            isinstance(value, str) and value.strip() for value in criteria.values()
+        )
         assert "C:/private/pack" not in json.dumps([state, questions])
         generate.assert_not_awaited()
     task.candidates.clear()
@@ -102,11 +106,12 @@ async def test_legal_metadata_limits_do_not_block_other_candidates(
         task.candidates[1]["id"]
     ]
     if backend == "decision":
-        metadata = client.evaluate.await_args.args[1]["selection"]["criteria"]["c0"]
+        criterion = client.evaluate.await_args.args[1]["selection"]["criteria"]["c0"]
+        assert isinstance(criterion, str)
         if task.kind == "semantic":
-            assert metadata["tags"] == task.candidates[0]["tags"]
+            assert all(tag in criterion for tag in task.candidates[0]["tags"])
         else:
-            assert metadata["description"] == "表" * 4_000
+            assert "表" * 4_000 in criterion and "表" * 4_001 not in criterion
     else:
         prompt = generate.await_args.args[0]
         if task.kind == "semantic":
@@ -171,3 +176,70 @@ async def test_backend_failure_and_cancellation(selection_case, backend, cancel)
         result = await select(backend=backend)
         assert result.status == "failed"
         assert result.reason == ("generation_failed" if backend == "chat" else "closed")
+
+
+async def test_decision_selection_sends_string_criteria_over_systemone_http(
+    selection_case,
+):
+    from aiohttp import web
+    from test_decision_backend import client_for
+
+    task, generate, _, _ = selection_case
+    if task.kind == "semantic":
+        task.candidates[0] = {
+            "id": task.candidates[0]["id"],
+            "caption": "哭脸",
+            "tags": ["累"],
+        }
+        task.candidates[1] = {
+            "id": task.candidates[1]["id"],
+            "caption": "",
+            "tags": [],
+        }
+    else:
+        task.candidates[0] = {"id": "comfort", "description": "安慰对方"}
+        task.candidates[1] = {"id": "self", "description": ""}
+
+    observed_bodies = []
+
+    async def strict_systemone(request):
+        body = await request.json()
+        observed_bodies.append(body)
+        criteria = body["questions"]["selection"]["criteria"]
+        if not all(isinstance(value, str) for value in criteria.values()):
+            return web.json_response(
+                {"code": "JEV_INVALID_REQUEST", "message": "JEV 请求参数不符合协议"},
+                status=422,
+            )
+        return web.json_response(
+            {
+                "model": body["model"],
+                "answers": {
+                    "selection": {
+                        "type": "choice",
+                        "choice": "c0",
+                        "probabilities": {"c0": 0.8, "c1": 0.1, "skip": 0.1},
+                        "confidence": 0.8,
+                    }
+                },
+            }
+        )
+
+    async with client_for(strict_systemone) as real_client:
+        result = await select_candidates(
+            task,
+            backend="decision",
+            generate=generate,
+            decision_client=real_client,
+        )
+
+    assert result.status == "selected"
+    assert result.selected_ids == [task.candidates[0]["id"]]
+    criteria = observed_bodies[0]["questions"]["selection"]["criteria"]
+    assert all(isinstance(value, str) and value.strip() for value in criteria.values())
+    if task.kind == "semantic":
+        assert criteria["c0"] == "哭脸；标签：累"
+        assert criteria["c1"] == "无文字描述"
+    else:
+        assert criteria["c0"] == "comfort: 安慰对方"
+        assert criteria["c1"] == "self"

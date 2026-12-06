@@ -296,12 +296,21 @@ class DecisionClient:
         if kind == "noul":
             if criteria is not None and (
                 not isinstance(criteria, dict)
-                or any(key not in {"true", "false"} for key in criteria)
+                or any(
+                    key not in {"true", "false"} or not isinstance(value, str)
+                    for key, value in criteria.items()
+                )
             ):
                 raise DecisionError("invalid_request")
             return ["true", "false"]
         if kind == "score":
-            if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
+            if (
+                not isinstance(criteria, list)
+                or not 2 <= len(criteria) <= 10
+                or any(
+                    not isinstance(item, str) or not item.strip() for item in criteria
+                )
+            ):
                 raise DecisionError("invalid_request")
             return [str(index) for index in range(len(criteria))]
         if kind != "choice" or not isinstance(criteria, dict):
@@ -316,6 +325,8 @@ class DecisionClient:
             or any(ord(char) < 32 for char in item)
             for item in options
         ):
+            raise DecisionError("invalid_request")
+        if any(not isinstance(value, str) for value in criteria.values()):
             raise DecisionError("invalid_request")
         return options
 
@@ -470,7 +481,13 @@ class DecisionClient:
             normalized = (
                 str(header_code or code or "").strip().casefold().replace("-", "_")
             )
-        except (DecisionError, aiohttp.ClientError, UnicodeError, ValueError, TypeError):
+        except (
+            DecisionError,
+            aiohttp.ClientError,
+            UnicodeError,
+            ValueError,
+            TypeError,
+        ):
             return "conflict"
         if normalized in {"idempotency_conflict", "idempotency_payload_mismatch"}:
             return "idempotency_conflict"
@@ -511,7 +528,13 @@ class DecisionClient:
         try:
             body = await self._read_bounded(response)
             payload = json.loads(body.decode("utf-8"))
-        except (DecisionError, aiohttp.ClientError, UnicodeError, ValueError, TypeError):
+        except (
+            DecisionError,
+            aiohttp.ClientError,
+            UnicodeError,
+            ValueError,
+            TypeError,
+        ):
             payload = None
         if isinstance(payload, dict) and isinstance(payload.get("errors"), list):
             errors = payload["errors"]
