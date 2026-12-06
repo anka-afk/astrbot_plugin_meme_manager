@@ -264,6 +264,35 @@ def _validate_decision_answer(answers: Any, options: list[str]) -> str:
     return choice
 
 
+def _format_decision_criterion(kind: str, item: dict) -> str:
+    """将候选元数据编码为决策接口要求的字符串选项说明。
+
+    Args:
+        kind: 候选类型，支持 category 或 semantic。
+        item: 经过归一化校验的单个候选字典。
+
+    Returns:
+        非空的字符串选项描述。
+    """
+    if kind == "category":
+        category = str(item.get("id") or "").strip()
+        description = str(item.get("description") or "").strip()
+        return f"{category}: {description}" if description else category
+
+    parts: list[str] = []
+    caption = str(item.get("caption") or "").strip()
+    if caption:
+        parts.append(caption)
+    tags = [
+        tag.strip()
+        for tag in item.get("tags", [])
+        if isinstance(tag, str) and tag.strip()
+    ]
+    if tags:
+        parts.append("标签：" + "、".join(tags))
+    return "；".join(parts) or "无文字描述"
+
+
 def _decision_status(client: DecisionClient) -> dict:
     status = getattr(client, "status", None)
     if not callable(status):
@@ -402,11 +431,7 @@ async def select_candidates(
         }
         options = [*option_to_id, "skip"]
         criteria = {
-            f"c{index}": (
-                {"category": item["id"], "description": item["description"]}
-                if kind == "category"
-                else {key: value for key, value in item.items() if key != "id"}
-            )
+            f"c{index}": _format_decision_criterion(kind, item)
             for index, item in enumerate(candidates)
         }
         criteria["skip"] = (

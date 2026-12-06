@@ -372,3 +372,39 @@ async def test_cloudflare_request_limits_differ_from_systemone():
         await systemone_client.evaluate(
             {}, {"solo": {"type": "choice", "criteria": {"a": "x"}}}
         )
+
+
+@pytest.mark.parametrize(
+    "invalid_questions",
+    [
+        {
+            "selection": {
+                "type": "choice",
+                "criteria": {
+                    "c0": {"caption": "哭脸", "tags": ["累"]},
+                    "skip": "不发图",
+                },
+            }
+        },
+        {
+            "meme_usage": {
+                "type": "noul",
+                "criteria": {"true": {"label": "是"}, "false": "否"},
+            }
+        },
+        {"fit": {"type": "score", "criteria": ["poor", {"label": "good"}]}},
+        {"fit": {"type": "score", "criteria": ["poor", "   "]}},
+    ],
+)
+async def test_non_string_criteria_values_rejected_before_network(invalid_questions):
+    called = False
+
+    async def handler(request):
+        nonlocal called
+        called = True
+        return web.json_response(payload())
+
+    async with client_for(handler) as client:
+        with pytest.raises(DecisionError, match="invalid_request"):
+            await client.evaluate({"task": "meme_selection"}, invalid_questions)
+    assert not called
