@@ -2,6 +2,13 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.5.3
+
+- **修复决策后端选图 HTTP 422 `JEV_INVALID_REQUEST`**：`backend/selection.py` 在构造 `questions.selection.criteria` 时，将分类候选与语义候选统一编码为非空字符串描述（分类为 `分类名: 描述`，语义为 `caption；标签：...`），不再发送 JSON 对象值，修复在 `/v1/systemone` 决策服务下每次选图均被 422 拒绝并退化为不出图的问题。[#237](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/237)
+- **加固决策请求协议校验**：`backend/decision.py` 在发送请求前严格校验 `choice` / `noul` 的 `criteria` 值均为 `str`、`score` 的 `criteria` 元素均为非空 `str`，并补充严格 `/v1/systemone` 端到端 HTTP 回归测试。
+
+升级后请重载插件。
+
 ## v5.5.2
 
 - **AstrBot `v4.30.3` 插件视图标题适配**：在 `metadata.yaml` 中声明 `views`（`name: app`、`title: 表情包管理`），使插件页面在 AstrBot `v4.30.x` 侧边栏展示「表情包管理」而非目录名 `app`，同时兼容 AstrBot `>=4.28.2`。
