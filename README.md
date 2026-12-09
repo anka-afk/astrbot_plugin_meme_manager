@@ -244,10 +244,10 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.5.3
+当前版本：v5.5.4
 
-- 修复决策后端选图时将候选对象直接写入 `questions.selection.criteria`，导致 `/v1/systemone` 返回 HTTP 422 `JEV_INVALID_REQUEST` 的问题（[#237](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/237)）：分类与语义候选均统一格式化为非空字符串选项说明。
-- 在 `backend/decision.py` 补齐客户端发送前协议校验，拦截非字符串 `criteria` 值并新增严格 `/v1/systemone` 回归测试。
+- 修复在多核 Linux 环境下通过 `asyncio.to_thread` 调用 FAISS 触发 `libgomp` 按工作线程建池、长期运行泄漏上百个闲置线程与数百 MB 内存的问题（[#240](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/240)）：在 `backend/semantic/index.py` 新增可重入锁保护的 `_single_thread_faiss` 上下文管理器，覆盖检索、构建、读写与向量重建全部 FAISS 调用，并在退出时恢复原 OpenMP 线程设置，不影响同进程其他插件的多核加速。
+- 同步 `tests/test_astrbot_compat.py` 中的侧边栏标题断言，并补充单线程保护与多线程并发回归测试。
 
 升级后请重载插件。
 
