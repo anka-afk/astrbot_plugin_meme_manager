@@ -2,6 +2,13 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.5.4
+
+- **修复 FAISS 多线程检索/构建触发 `libgomp` 线程与内存泄漏**：在 `backend/semantic/index.py` 新增带可重入锁的 `_single_thread_faiss` 上下文管理器，在 `rank_candidates`（`normalize_L2`、`index.search`）、`persist_index`（`IndexFlatIP`、`IndexIDMap2`、`normalize_L2`、`add_with_ids`）、`_read_faiss_index`、`_write_faiss_index` 及 `_reconstruct_reusable_vectors` 等全部 FAISS 调用期间临时将 `faiss.omp_set_num_threads(1)`，退出时在 `finally` 中恢复原线程数；既根治多核 Linux 下 `asyncio.to_thread` 工作线程永久滞留 `libgomp` 线程池与 glibc arena 的问题，又避免跨平台并发修改 OpenMP 线程数互相覆盖，且不影响同进程其他插件的多核性能。[#240](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/240)
+- **同步兼容测试断言与回归测试**：同步 `tests/test_astrbot_compat.py` 中 `views[0].title` 断言（匹配 `metadata.yaml` 的「表情包管理器」），并在 `tests/semantic/test_semantic_index.py` 补充单线程限制、异常恢复、并发串行化及真实 FAISS 端到端回归测试。
+
+升级后请重载插件。
+
 ## v5.5.3
 
 - **修复决策后端选图 HTTP 422 `JEV_INVALID_REQUEST`**：`backend/selection.py` 在构造 `questions.selection.criteria` 时，将分类候选与语义候选统一编码为非空字符串描述（分类为 `分类名: 描述`，语义为 `caption；标签：...`），不再发送 JSON 对象值，修复在 `/v1/systemone` 决策服务下每次选图均被 422 拒绝并退化为不出图的问题。[#237](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/237)
