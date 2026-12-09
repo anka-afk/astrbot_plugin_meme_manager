@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -40,6 +41,7 @@ INDEX_CACHE_SIZE = 16
 _QUERY_VECTOR_CACHE: OrderedDict[tuple[str, str], tuple[float, ...]] = OrderedDict()
 _FAISS_INDEX_CACHE: OrderedDict[str, tuple[tuple[int, int], Any]] = OrderedDict()
 _FAISS_INDEX_CACHE_LOCK = threading.RLock()
+_FAISS_OMP_LOCK = threading.RLock()
 
 
 async def _run_blocking(function: Any, *args: Any, **kwargs: Any) -> Any:
@@ -94,6 +96,52 @@ def _import_faiss_modules():
     except ModuleNotFoundError as exc:
         raise RuntimeError("AstrBot 当前环境缺少 faiss-cpu，无法建立语义索引") from exc
     return faiss, np
+
+
+@contextlib.contextmanager
+def _single_thread_faiss(faiss_module: Any):
+    """在当前调用期间临时将 FAISS OpenMP 线程数限制为 1。
+
+    避免在多 worker 线程池中触发 Linux ``libgomp`` 为每个工作线程永久创建
+    OpenMP 线程池而泄漏线程与内存；通过可重入锁序列化临界区，防止在
+    ``omp_set_num_threads`` 为进程级状态的平台上并发调用互相覆盖，并在退出时
+    恢复原设置，不影响同进程其他插件的多核计算。
+
+    Args:
+        faiss_module: 已导入的 ``faiss`` 模块或测试替身。
+    """
+    get_max = getattr(faiss_module, "omp_get_max_threads", None)
+    set_num = getattr(faiss_module, "omp_set_num_threads", None)
+    if not callable(set_num):
+        yield
+        return
+
+    with _FAISS_OMP_LOCK:
+        previous: int | None = None
+        if callable(get_max):
+            try:
+                value = int(get_max())
+                if value > 0:
+                    previous = value
+            except Exception:
+                previous = None
+        if previous == 1:
+            yield
+            return
+        changed = False
+        try:
+            set_num(1)
+            changed = True
+        except Exception:
+            changed = False
+        try:
+            yield
+        finally:
+            if changed and previous is not None:
+                try:
+                    set_num(previous)
+                except Exception:
+                    pass
 
 
 def faiss_is_available() -> bool:
@@ -257,7 +305,8 @@ def _read_faiss_index(
         faiss, _ = _import_faiss_modules()
         # Python handles Unicode paths that FAISS's filename API cannot open on Windows.
         with path.open("rb") as file_obj:
-            index = faiss.read_index(faiss.PyCallbackIOReader(file_obj.read))
+            with _single_thread_faiss(faiss):
+                index = faiss.read_index(faiss.PyCallbackIOReader(file_obj.read))
         with _FAISS_INDEX_CACHE_LOCK:
             _FAISS_INDEX_CACHE[cache_key] = (fingerprint, index)
             _FAISS_INDEX_CACHE.move_to_end(cache_key)
@@ -276,7 +325,8 @@ def _write_faiss_index(plugin_data_dir: Path | str, pack_id: str, index: Any) ->
     fd, temp_name = tempfile.mkstemp(prefix=".index.", suffix=".faiss", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as file_obj:
-            faiss.write_index(index, faiss.PyCallbackIOWriter(file_obj.write))
+            with _single_thread_faiss(faiss):
+                faiss.write_index(index, faiss.PyCallbackIOWriter(file_obj.write))
             file_obj.flush()
             try:
                 os.fsync(file_obj.fileno())
@@ -450,19 +500,24 @@ def _reconstruct_reusable_vectors(
         if old_hash and old_hash not in old_items_by_text_hash:
             old_items_by_text_hash[old_hash] = old_item
     vectors: dict[str, list[float]] = {}
-    for digest, item in candidates:
-        old_item = old_items.get(digest)
-        if not isinstance(old_item, dict):
-            old_item = old_items_by_text_hash.get(str(item.get("text_hash") or ""))
-        if not isinstance(old_item, dict):
-            continue
-        if str(old_item.get("text_hash") or "") != str(item.get("text_hash") or ""):
-            continue
-        try:
-            vector = old_index.reconstruct(int(old_item["faiss_id"]))
-            vectors[digest] = normalize_vector(vector.tolist())
-        except Exception:
-            continue
+    try:
+        active_faiss, _ = _import_faiss_modules()
+    except RuntimeError:
+        active_faiss = None
+    with _single_thread_faiss(active_faiss):
+        for digest, item in candidates:
+            old_item = old_items.get(digest)
+            if not isinstance(old_item, dict):
+                old_item = old_items_by_text_hash.get(str(item.get("text_hash") or ""))
+            if not isinstance(old_item, dict):
+                continue
+            if str(old_item.get("text_hash") or "") != str(item.get("text_hash") or ""):
+                continue
+            try:
+                vector = old_index.reconstruct(int(old_item["faiss_id"]))
+                vectors[digest] = normalize_vector(vector.tolist())
+            except Exception:
+                continue
     return vectors
 
 
@@ -688,21 +743,22 @@ async def build_index(
             metadata["requires_local_index_rebuild"] = True
             save_metadata(pack_dir, metadata)
             raise RuntimeError("向量生成全部失败，旧索引已保持不变")
-        base_index = faiss.IndexFlatIP(embedding.dimension)
-        index = faiss.IndexIDMap2(base_index)
         manifest_items: dict[str, dict[str, Any]] = {}
-        if successful:
-            matrix = np.asarray(
-                [vectors[digest] for digest, _ in successful], dtype="float32"
-            )
-            faiss.normalize_L2(matrix)
-            ids = np.arange(1, len(successful) + 1, dtype="int64")
-            index.add_with_ids(matrix, ids)
-            for faiss_id, (digest, item) in zip(ids.tolist(), successful):
-                manifest_items[digest] = {
-                    "faiss_id": faiss_id,
-                    "text_hash": str(item.get("text_hash") or ""),
-                }
+        with _single_thread_faiss(faiss):
+            base_index = faiss.IndexFlatIP(embedding.dimension)
+            index = faiss.IndexIDMap2(base_index)
+            if successful:
+                matrix = np.asarray(
+                    [vectors[digest] for digest, _ in successful], dtype="float32"
+                )
+                faiss.normalize_L2(matrix)
+                ids = np.arange(1, len(successful) + 1, dtype="int64")
+                index.add_with_ids(matrix, ids)
+                for faiss_id, (digest, item) in zip(ids.tolist(), successful):
+                    manifest_items[digest] = {
+                        "faiss_id": faiss_id,
+                        "text_hash": str(item.get("text_hash") or ""),
+                    }
 
         index_filename = _write_faiss_index(plugin_data_dir, pack_id, index)
         manifest = {
@@ -799,12 +855,14 @@ async def search_index(
                 id_to_digest[faiss_id] = digest
         faiss, np = _import_faiss_modules()
         query_vector = np.asarray([query_embedding], dtype="float32")
-        faiss.normalize_L2(query_vector)
+        with _single_thread_faiss(faiss):
+            faiss.normalize_L2(query_vector)
         result_limit = min(int(top_k), int(index.ntotal))
         checked_ids = set()
         ranked = []
         while True:
-            scores, ids = index.search(query_vector, result_limit)
+            with _single_thread_faiss(faiss):
+                scores, ids = index.search(query_vector, result_limit)
             for score, faiss_id in zip(scores[0].tolist(), ids[0].tolist()):
                 score_value = float(score)
                 if not math.isfinite(score_value) or int(faiss_id) < 0:
