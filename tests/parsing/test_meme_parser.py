@@ -80,6 +80,36 @@ def test_final_filter_does_not_leak_after_line_limit():
         ),
         (r'"普通 文本\n&&happy&&"', '"普通 文本\n"', ["happy"]),
         (
+            r'先看 \"C:\Program Files 提示\n&&happy&&后文"',
+            '先看 \\"C:\\Program Files 提示\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\notes <!--示例-->正文\r\n&&happy&&后文"',
+            '先看 "C:\\Program Files\\notes <!--示例-->正文\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\notes | 正文\n&&happy&&后文"',
+            '先看 "C:\\Program Files\\notes | 正文\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "\\?\C:\Program Files\n&&happy&&\"',
+            r'先看 "\\?\C:\Program Files\n\"',
+            ["happy"],
+        ),
+        (
+            r'先看 "\\?\UNC\server\shared folder\r\n&&happy&&"',
+            r'先看 "\\?\UNC\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\report[final[1]]\n&&happy&&"',
+            r'先看 "C:\Program Files\report[final[1]]\n"',
+            ["happy"],
+        ),
+        (
             r'先看 `"C:\例子`正文\n&&happy&&结束"',
             '先看 `"C:\\例子`正文\n结束"',
             ["happy"],

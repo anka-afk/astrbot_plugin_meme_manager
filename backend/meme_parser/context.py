@@ -2,23 +2,7 @@
 
 import re
 
-from .text_safety import _protected_reference_spans
-
-
-def is_escaped(text: str, position: int) -> bool:
-    """检查来源文本指定位置的 Markdown 转义奇偶性。
-
-    Args:
-        text: 原始来源文本。
-        position: 可能的分隔符位置。
-
-    Returns:
-        分隔符前是否有奇数个反斜杠。
-    """
-    cursor = position
-    while cursor and text[cursor - 1] == "\\":
-        cursor -= 1
-    return (position - cursor) % 2 == 1
+from .text_safety import _protected_reference_spans, is_escaped
 
 
 class ContextScanner:

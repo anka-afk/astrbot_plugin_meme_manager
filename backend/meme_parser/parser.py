@@ -4,10 +4,11 @@ import copy
 import re
 from bisect import bisect_right
 
-from .context import ContextScanner, is_escaped
+from .context import ContextScanner
 from .text_safety import (
     _has_windows_path_suffix,
     _iter_quoted_windows_path_spans,
+    is_escaped,
     strip_internal_image_ref_lines,
 )
 from .types import MemeToken, ParseResult

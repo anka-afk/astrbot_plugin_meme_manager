@@ -26,7 +26,9 @@ _WINDOWS_PATH_WORD_RE = re.compile(
     rf"(?:^|(?<=[:'()\[\]{{}},;!]))(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})",
     re.IGNORECASE,
 )
+_WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
 _QUOTED_PATH_BOUNDARY_RE = re.compile(r'["\r\n]')
+_QUOTED_PATH_FORBIDDEN_RE = re.compile(r"[<>|?*\x00-\x1f]")
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -159,6 +161,22 @@ def strip_internal_image_ref_lines(text: str) -> str:
     return "".join(kept_lines)
 
 
+def is_escaped(text: str, position: int) -> bool:
+    """检查来源文本指定位置的 Markdown 转义奇偶性。
+
+    Args:
+        text: 原始来源文本。
+        position: 可能的分隔符位置。
+
+    Returns:
+        分隔符前是否有奇数个反斜杠。
+    """
+    cursor = position
+    while cursor and text[cursor - 1] == "\\":
+        cursor -= 1
+    return (position - cursor) % 2 == 1
+
+
 def _iter_quoted_windows_path_spans(
     text: str, markup_spans: list[tuple[int, int]]
 ) -> Iterator[tuple[int, int]]:
@@ -181,10 +199,17 @@ def _iter_quoted_windows_path_spans(
             continue
         if start is not None:
             value = text[start:end]
-            if _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value):
+            prefix_size = (
+                len(_WINDOWS_EXTENDED_PREFIX)
+                if value.startswith(_WINDOWS_EXTENDED_PREFIX)
+                else 0
+            )
+            if (
+                _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value)
+            ) and not _QUOTED_PATH_FORBIDDEN_RE.search(value, prefix_size):
                 yield start, end
-        # 正文的任一引号都可能是路径开头；孤立引号不应抢占它。
-        start = boundary.end()
+        # 反斜杠可作为路径尾部的分隔符，但转义引号不能开启新路径。
+        start = None if is_escaped(text, end) else boundary.end()
 
 
 def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
@@ -199,7 +224,8 @@ def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
             or (
                 previous == "?"
                 and not (
-                    start - 3 >= lower and text.startswith("\\\\?\\", start - 3, end)
+                    start - 3 >= lower
+                    and text.startswith(_WINDOWS_EXTENDED_PREFIX, start - 3, end)
                 )
             )
             or (start - 2 >= lower and text.startswith("&&", start - 2, start))
