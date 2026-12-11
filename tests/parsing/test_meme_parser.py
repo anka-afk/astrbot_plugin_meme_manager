@@ -31,6 +31,12 @@ def test_final_filter_does_not_leak_after_line_limit():
     ("text", "visible", "selected"),
     [
         ("好的 &&happy&&！", "好的 ！", ["happy"]),
+        (r"你好。\n&&happy&&", "你好。\n", ["happy"]),
+        (r"你好。\r\n&&happy&&", "你好。\n", ["happy"]),
+        ("你好。\n&&happy&&", "你好。\n", ["happy"]),
+        (r"你好。\n&&unknown&&", r"你好。\n&&unknown&&", []),
+        (r"你好。\\n&&happy&&", r"你好。\\n", ["happy"]),
+        (r"代码：`\n&&happy&&`", r"代码：`\n&&happy&&`", []),
         ("[sad] &&happy&& (sad)", "  ", ["sad", "happy"]),
         ("&&happy&&&&sad&&", "", ["happy", "sad"]),
         ("&&自定义&&", "", ["自定义"]),

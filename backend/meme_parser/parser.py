@@ -29,6 +29,7 @@ class MemeParser:
     """
 
     MAX_LINE = 16384
+    _escaped_newline = re.compile(r"\\(?:r\\)?n$")
     _markers = re.compile(
         r"&[ \t]*&(?P<strict>[^&\r\n]{1,256})&[ \t]*&"
         r"|\[(?P<bracket>[^\[\]\r\n]{1,256})\]"
@@ -368,7 +369,20 @@ class MemeParser:
             else:
                 continue
             if consume:
-                edits.append((match.start(), match.end()))
+                start, end = match.span()
+                replacement = ""
+                if kind == "strict" and valid:
+                    # 只处理已识别表情前的转义换行，保留标记的原文位置。
+                    unprotected_start = (
+                        protected[protected_index - 1][1] if protected_index else 0
+                    )
+                    newline = self._escaped_newline.search(
+                        line, max(self._emitted, unprotected_start), start
+                    )
+                    if newline and not is_escaped(line, newline.start()):
+                        start = newline.start()
+                        replacement = "\n"
+                edits.append((start, end, replacement))
                 self.tokens.append(
                     MemeToken(
                         self._offset + match.start(),
@@ -389,7 +403,7 @@ class MemeParser:
             if match:
                 start, end = match.span(1)
                 raw = match[1]
-                edits.append((start, end))
+                edits.append((start, end, ""))
                 self.tokens.append(
                     MemeToken(
                         self._offset + start,
@@ -425,7 +439,7 @@ class MemeParser:
             if value and not line.startswith(("    ", "\t")):
                 start = len(line) - len(line.lstrip())
                 end = start + len(word)
-                edits.append((start, end))
+                edits.append((start, end, ""))
                 self.tokens.append(
                     MemeToken(
                         self._offset + start,
@@ -440,8 +454,8 @@ class MemeParser:
         prefix = line[: self._emitted]
         parts = []
         previous = self._emitted
-        for start, end in edits:
-            parts.append(line[previous:start])
+        for start, end, replacement in edits:
+            parts.extend((line[previous:start], replacement))
             previous = end
         parts.append(line[previous:])
         self._offset += len(line)
