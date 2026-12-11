@@ -36,6 +36,22 @@ def test_final_filter_does_not_leak_after_line_limit():
         ("你好。\n&&happy&&", "你好。\n", ["happy"]),
         (r"你好。\n&&unknown&&", r"你好。\n&&unknown&&", []),
         (r"你好。\\n&&happy&&", r"你好。\\n", ["happy"]),
+        (r"前文\\r\n&&happy&&后文", "前文\\\\r\n后文", ["happy"]),
+        (r"前文\r\\n&&happy&&后文", r"前文\r\\n后文", ["happy"]),
+        (r"前文\\\n&&happy&&后文", "前文\\\\\n后文", ["happy"]),
+        (r"前文\n&&happy&&中段\r\n&&sad&&后文", "前文\n中段\n后文", ["happy", "sad"]),
+        (r"前文\n 后文", r"前文\n 后文", []),
+        (r"前文\n &&happy&&后文", r"前文\n 后文", ["happy"]),
+        (r"前文\n [happy] 后文", r"前文\n  后文", ["happy"]),
+        (r"路径 C:\n&&happy&& 后文", r"路径 C:\n 后文", ["happy"]),
+        (r"路径：C:\work\r\n&&happy&& 后文", r"路径：C:\work\r\n 后文", ["happy"]),
+        (
+            r"路径 \\server\share\n&&happy&& 后文",
+            r"路径 \\server\share\n 后文",
+            ["happy"],
+        ),
+        (r"`末尾\n`&&happy&&后文", r"`末尾\n`后文", ["happy"]),
+        (r"`代码`\n&&happy&&后文", "`代码`\n后文", ["happy"]),
         (r"代码：`\n&&happy&&`", r"代码：`\n&&happy&&`", []),
         ("[sad] &&happy&& (sad)", "  ", ["sad", "happy"]),
         ("&&happy&&&&sad&&", "", ["happy", "sad"]),
@@ -107,6 +123,26 @@ def test_batch_and_every_chunk_boundary_are_equivalent(text, visible, selected):
         assert parser.finish() == ""
         for token in parser.tokens:
             assert text[token.start : token.end] == token.raw
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
+def test_source_edits_include_replacements_without_changing_semantic_tokens(filter_all):
+    text = "标题\n" + r"前文\r\n&&meme:abcdef123456&&后文"
+    marker = "&&meme:abcdef123456&&"
+    marker_start = text.index(marker)
+    marker_end = marker_start + len(marker)
+    for split in range(len(text) + 1):
+        parser = MemeParser(
+            semantic=True, filter_all=filter_all, record_source_edits=True
+        )
+        visible = (
+            parser.feed(text[:split]) + parser.feed(text[split:]) + parser.finish()
+        )
+        assert visible == "标题\n前文\n后文"
+        assert parser.selections == ["meme:abcdef123456"]
+        assert parser.source_edits == [(text.index(r"\r\n"), marker_end, "\n")]
+        (token,) = parser.tokens
+        assert (token.start, token.end, token.raw) == (marker_start, marker_end, marker)
 
 
 def test_invalid_inline_strict_marker_is_not_consumed():

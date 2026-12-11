@@ -4,7 +4,7 @@ import copy
 import re
 
 from .context import ContextScanner, is_escaped
-from .text_safety import strip_internal_image_ref_lines
+from .text_safety import _has_windows_path_suffix, strip_internal_image_ref_lines
 from .types import MemeToken, ParseResult
 
 
@@ -20,6 +20,7 @@ class MemeParser:
         semantic: 接受语义 ID 而不是分类键。
         strip_references: 移除独立的内部图片引用。
         filter_all: 最后清除所有标记形式，不改变已选结果。
+        record_source_edits: 保留标记编辑的原文区间及替换文本，不含最终兜底清理。
 
     Notes:
         尚未确认的行内代码会缓冲到闭合或回复结束。
@@ -29,7 +30,6 @@ class MemeParser:
     """
 
     MAX_LINE = 16384
-    _escaped_newline = re.compile(r"\\(?:r\\)?n$")
     _markers = re.compile(
         r"&[ \t]*&(?P<strict>[^&\r\n]{1,256})&[ \t]*&"
         r"|\[(?P<bracket>[^\[\]\r\n]{1,256})\]"
@@ -49,6 +49,7 @@ class MemeParser:
         semantic=False,
         strip_references=False,
         filter_all=False,
+        record_source_edits=False,
     ):
         self.categories = frozenset(categories)
         self.alternative = alternative
@@ -59,6 +60,8 @@ class MemeParser:
         self.strip_references = strip_references
         self.filter_all = filter_all
         self.tokens: list[MemeToken] = []
+        self.source_edits: list[tuple[int, int, str]] = []
+        self._record_source_edits = record_source_edits
         self._line = ""
         self._emitted = 0
         self._offset = 0
@@ -251,6 +254,19 @@ class MemeParser:
         self._line, self._emitted = trailing_line, trailing_emitted
         return "".join(output)
 
+    @staticmethod
+    def _escaped_line_break_start(line: str, end: int, lower: int) -> int | None:
+        """在标记前检查固定长度的转义，保留 Windows 路径中的反斜杠。"""
+        for escape in (r"\r\n", r"\n"):
+            start = end - len(escape)
+            if (
+                start >= lower
+                and line.startswith(escape, start, end)
+                and not is_escaped(line, start)
+            ):
+                return None if _has_windows_path_suffix(line, end) else start
+        return None
+
     def _consume_line(self, *, literal_ticks: set[int] | None = None) -> str:
         """解析一行有长度限制的文本，并更新跨行保护状态。
 
@@ -318,6 +334,8 @@ class MemeParser:
                     self._offset, self._offset + len(line), line, "reference", "", False
                 )
             )
+            if self._record_source_edits:
+                self.source_edits.append((self._offset, self._offset + len(line), ""))
             self._offset += len(line)
             self._line = ""
             self._emitted = 0
@@ -352,7 +370,9 @@ class MemeParser:
             if kind == "bare" and not self.semantic:
                 continue
             if kind in {"strict", "bare"}:
-                semantic_id = re.fullmatch(r"meme:[0-9a-f]{12,64}", value, re.I)
+                semantic_id = re.fullmatch(
+                    r"meme:[0-9a-f]{12,64}", value, re.IGNORECASE
+                )
                 valid = bool(semantic_id) if self.semantic else value in self.categories
                 if semantic_id:
                     value = value.lower()
@@ -376,11 +396,11 @@ class MemeParser:
                     unprotected_start = (
                         protected[protected_index - 1][1] if protected_index else 0
                     )
-                    newline = self._escaped_newline.search(
-                        line, max(self._emitted, unprotected_start), start
+                    newline_start = self._escaped_line_break_start(
+                        line, start, max(self._emitted, unprotected_start)
                     )
-                    if newline and not is_escaped(line, newline.start()):
-                        start = newline.start()
+                    if newline_start is not None:
+                        start = newline_start
                         replacement = "\n"
                 edits.append((start, end, replacement))
                 self.tokens.append(
@@ -455,6 +475,10 @@ class MemeParser:
         parts = []
         previous = self._emitted
         for start, end, replacement in edits:
+            if self._record_source_edits:
+                self.source_edits.append(
+                    (self._offset + start, self._offset + end, replacement)
+                )
             parts.extend((line[previous:start], replacement))
             previous = end
         parts.append(line[previous:])

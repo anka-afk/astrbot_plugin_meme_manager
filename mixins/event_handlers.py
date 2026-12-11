@@ -752,7 +752,13 @@ class EventHandlerMixin:
         return cleaned
 
     def _make_meme_parser(
-        self, categories, *, semantic=False, fallbacks=True, final_cleanup=False
+        self,
+        categories,
+        *,
+        semantic=False,
+        fallbacks=True,
+        final_cleanup=False,
+        record_source_edits=False,
     ):
         """根据当前插件设置构建隔离的解析器。
 
@@ -761,6 +767,7 @@ class EventHandlerMixin:
             semantic: 是否接受语义 ID 而不是分类。
             fallbacks: 是否允许独立或重复分类。
             final_cleanup: 此解析器是否处理最终投递文本。
+            record_source_edits: 是否保留用于重建消息组件的标记编辑。
 
         Returns:
             不共享可变请求状态的新解析器。
@@ -782,6 +789,7 @@ class EventHandlerMixin:
             remove_invalid=self.remove_invalid_alternative_markup,
             strip_references=True,
             filter_all=final_cleanup and getattr(self, "filter_all_tags", False),
+            record_source_edits=record_source_edits,
         )
 
     def _extract_marked_emotions_from_text(
@@ -1098,12 +1106,14 @@ class EventHandlerMixin:
         semantic = self._semantic_mode_active(event)
         categories = runtime_category_mapping(context.get("category_mapping") or {})
         parser = self._make_meme_parser(
-            categories, semantic=semantic, final_cleanup=True
+            categories, semantic=semantic, final_cleanup=True, record_source_edits=True
         )
         parser.feed(text)
         parser.finish()
-        edits = [(token.start, token.end) for token in parser.tokens]
-        edits.extend(self._find_custom_cleanup_spans(text))
+        edits = parser.source_edits.copy()
+        edits.extend(
+            (start, end, "") for start, end in self._find_custom_cleanup_spans(text)
+        )
         edits.sort()
         cleaned = []
         offset = 0
@@ -1115,15 +1125,15 @@ class EventHandlerMixin:
             # 保留跨媒体的代码上下文，同时不移动媒体组件。
             end_offset = offset + len(component.text)
             cursor, pieces = 0, []
-            for start, end in edits:
+            for start, end, replacement in edits:
                 if start >= end_offset or end <= offset:
                     continue
-                start, end = (
-                    max(0, start - offset),
-                    min(len(component.text), end - offset),
-                )
-                pieces.append(component.text[cursor : max(cursor, start)])
-                cursor = max(cursor, end)
+                local_start = max(0, start - offset)
+                if local_start >= cursor:
+                    pieces.append(component.text[cursor:local_start])
+                    if start >= offset:
+                        pieces.append(replacement)
+                cursor = max(cursor, min(len(component.text), end - offset))
             pieces.append(component.text[cursor:])
             value = "".join(pieces)
             # 最终过滤还会移除没有对应标记记录的未知标记。

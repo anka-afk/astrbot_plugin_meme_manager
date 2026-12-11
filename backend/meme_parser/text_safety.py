@@ -151,6 +151,18 @@ def strip_internal_image_ref_lines(text: str) -> str:
     return "".join(kept_lines)
 
 
+def _has_windows_path_suffix(text: str, end: int) -> bool:
+    """检查紧邻标记的前一个词是否以 Windows 盘符或 UNC 路径开头。"""
+    start = end
+    while start and not (
+        text[start - 1].isspace()
+        or text[start - 1] in "&`\"'<>[](){}，。！？；：、,;!?"
+    ):
+        start -= 1
+    word = text[start:end]
+    return bool(_WINDOWS_ABSOLUTE_PATH_RE.match(word) or _UNC_PATH_RE.match(word))
+
+
 def _looks_like_path_token(cleaned: str) -> bool:
     if not cleaned or "&&" in cleaned:
         return False
