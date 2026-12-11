@@ -2,6 +2,7 @@
 
 import copy
 import re
+from bisect import bisect_right
 
 from .context import ContextScanner, is_escaped
 from .text_safety import _has_windows_path_suffix, strip_internal_image_ref_lines
@@ -256,7 +257,7 @@ class MemeParser:
 
     @staticmethod
     def _escaped_line_break_start(line: str, end: int, lower: int) -> int | None:
-        """在标记前检查固定长度的转义，保留 Windows 路径中的反斜杠。"""
+        """在标记前检查固定长度的未转义换行。"""
         for escape in (r"\r\n", r"\n"):
             start = end - len(escape)
             if (
@@ -264,7 +265,7 @@ class MemeParser:
                 and line.startswith(escape, start, end)
                 and not is_escaped(line, start)
             ):
-                return None if _has_windows_path_suffix(line, end) else start
+                return start
         return None
 
     def _consume_line(self, *, literal_ticks: set[int] | None = None) -> str:
@@ -303,7 +304,7 @@ class MemeParser:
             else None
         )
         continued_context = self._context.active
-        protected = self._context.scan(line, literal_ticks=literal_ticks)
+        protected, link_ends = self._context.scan(line, literal_ticks=literal_ticks)
         if (
             literal_ticks is None
             and not self._inline_limit
@@ -400,8 +401,12 @@ class MemeParser:
                         line, start, max(self._emitted, unprotected_start)
                     )
                     if newline_start is not None:
-                        start = newline_start
-                        replacement = "\n"
+                        # 不从已闭合链接的目标地址推断后续文本中的路径。
+                        boundary = bisect_right(link_ends, newline_start)
+                        path_lower = link_ends[boundary - 1] if boundary else 0
+                        if not _has_windows_path_suffix(line, path_lower, start):
+                            start = newline_start
+                            replacement = "\n"
                 edits.append((start, end, replacement))
                 self.tokens.append(
                     MemeToken(

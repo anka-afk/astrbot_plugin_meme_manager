@@ -46,7 +46,7 @@ class ContextScanner:
 
     def scan(
         self, line: str, *, literal_ticks: set[int] | None = None
-    ) -> list[tuple[int, int]]:
+    ) -> tuple[list[tuple[int, int]], list[int]]:
         """定位受保护区间，为下一行保留未完成的上下文。
 
         Args:
@@ -55,7 +55,7 @@ class ContextScanner:
                 以本行内的字符偏移表示。
 
         Returns:
-            有序且不重叠的受保护字符区间。
+            有序且不重叠的受保护区间，以及本行已闭合的链接区间结束位置。
         """
         spans = _protected_reference_spans(
             line, protect_inline_code=False, protect_code_blocks=False
@@ -69,13 +69,14 @@ class ContextScanner:
                 and not fence[2].strip()
             ):
                 self.fence = None
-            return [(0, len(line))]
+            return [(0, len(line))], []
         if not self.active and fence and not (fence[1][0] == "`" and "`" in fence[2]):
             self.fence = (fence[1][0], len(fence[1]))
-            return [(0, len(line))]
+            return [(0, len(line))], []
         if not self.active and re.match(r"^(?: {4}| {0,3}\t)", line):
-            return [(0, len(line))]
+            return [(0, len(line))], []
 
+        link_ends = []
         start = 0 if self.active else None
         cursor = 0
         plain_label_end = 0
@@ -108,7 +109,7 @@ class ContextScanner:
                 if not match[0].startswith("</"):
                     if len(self.reasoning) >= self.MAX_DEPTH:
                         self.overflow = True
-                        return [(0, len(line))]
+                        return [(0, len(line))], []
                     self.reasoning.append(name)
                 elif name == self.reasoning[-1]:
                     self.reasoning.pop()
@@ -136,6 +137,7 @@ class ContextScanner:
                     else:
                         self.link = None
                         spans.append((start or 0, cursor))
+                        link_ends.append(cursor)
                         start = None
                 continue
             if line[cursor] == "\\" and cursor + 1 < len(line):
@@ -203,4 +205,4 @@ class ContextScanner:
                 merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
             else:
                 merged.append((begin, end))
-        return merged
+        return merged, link_ends

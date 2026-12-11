@@ -64,6 +64,27 @@ def test_final_filter_does_not_leak_after_line_limit():
             ["happy"],
         ),
         (r"确认?\n&&happy&&后文", "确认?\n后文", ["happy"]),
+        (r"[文档](C:\docs)\n&&happy&&后文", "[文档](C:\\docs)\n后文", ["happy"]),
+        (
+            r"[文档](\\server\share)已就绪\r\n&&happy&&后文",
+            "[文档](\\\\server\\share)已就绪\n后文",
+            ["happy"],
+        ),
+        (
+            "[文档](target(\n" + r"C:\docs))\n&&happy&&后文",
+            "[文档](target(\nC:\\docs))\n后文",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\work!draft\n&&happy&&",
+            r"路径 C:\work!draft\n",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\work\report[final[1]]\n&&happy&&",
+            r"路径 C:\work\report[final[1]]\n",
+            ["happy"],
+        ),
         (
             r"路径 \\server\share\report(1)\r\n&&happy&&",
             r"路径 \\server\share\report(1)\r\n",
