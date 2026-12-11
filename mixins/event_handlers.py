@@ -713,24 +713,20 @@ class EventHandlerMixin:
         return normalized
 
     @staticmethod
-    def _apply_outgoing_plain_edits(
-        components: list, edits: Iterable[tuple[int, int, str]]
-    ) -> list:
-        """将有序且不重叠的编辑映射回用 LF 拼接的文本组件。
+    def _apply_outgoing_text_edits(
+        parts: list[str], edits: Iterable[tuple[int, int, str]]
+    ) -> list[str]:
+        """将有序且不重叠的编辑映射回连续文本片段及其虚拟分隔符。
 
-        替换文本留在编辑起始组件，删除区间不影响其间的媒体组件。
+        替换文本留在编辑起始片段；保留空片段以便恢复原来的组件位置。
         """
         remaining = iter(edits)
         edit = next(remaining, None)
         if edit is None:
-            return components
+            return parts
         updated = []
         offset = 0
-        for component in components:
-            if not isinstance(component, Plain):
-                updated.append(component)
-                continue
-            text = component.text
+        for text in parts:
             end_offset = offset + len(text)
             cursor, pieces = 0, []
             while edit is not None and edit[0] < end_offset:
@@ -741,12 +737,12 @@ class EventHandlerMixin:
                         pieces.append(replacement)
                     cursor = min(len(text), end - offset)
                     if end > end_offset:
-                        # 下一文本组件还需继续跳过此编辑的删除区间。
+                        # 下一片段还需继续跳过此编辑的删除区间。
                         break
                 edit = next(remaining, None)
             pieces.append(text[cursor:])
-            updated.append(Plain("".join(pieces)))
-            offset = end_offset + 1
+            updated.append("".join(pieces))
+            offset = end_offset
         return updated
 
     def _find_custom_cleanup_spans(self, text: str) -> list[tuple[int, int]]:
@@ -1137,7 +1133,13 @@ class EventHandlerMixin:
             干净的组件、所选图片及转换文件归属。
         """
         components = self._normalize_outgoing_message_components(message)
-        text = "\n".join(c.text for c in components if isinstance(c, Plain))
+        text_parts = []
+        for component in components:
+            if isinstance(component, Plain):
+                if text_parts:
+                    text_parts.append("\n")
+                text_parts.append(component.text)
+        text = "".join(text_parts)
         response = LLMResponse(role="assistant", completion_text=text)
         await self._resp_impl(event, response)
         context = self._resolve_runtime_pack_context(event=event)
@@ -1148,11 +1150,11 @@ class EventHandlerMixin:
         )
         parser.feed(text)
         parser.finish()
-        # 在保留媒体位置的同时，先生成已解析的文本，再运行自定义过滤规则。
-        components = self._apply_outgoing_plain_edits(components, parser.source_edits)
-        visible = "\n".join(c.text for c in components if isinstance(c, Plain))
-        components = self._apply_outgoing_plain_edits(
-            components,
+        # 保留虚拟 LF 的编辑，使清理规则看到与解析结果一致的文本。
+        text_parts = self._apply_outgoing_text_edits(text_parts, parser.source_edits)
+        visible = "".join(text_parts)
+        text_parts = self._apply_outgoing_text_edits(
+            text_parts,
             (
                 (start, end, "")
                 for start, end in self._find_custom_cleanup_spans(visible)
@@ -1160,11 +1162,12 @@ class EventHandlerMixin:
             ),
         )
         cleaned = []
+        cleaned_texts = iter(text_parts[::2])
         for component in components:
             if not isinstance(component, Plain):
                 cleaned.append(component)
                 continue
-            value = component.text
+            value = next(cleaned_texts)
             # 最终过滤还会移除没有对应标记记录的未知标记。
             if getattr(self, "filter_all_tags", False):
                 value = MemeParser.parse(value, filter_all=True).text

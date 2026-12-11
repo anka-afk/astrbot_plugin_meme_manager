@@ -63,6 +63,22 @@ def test_final_filter_does_not_leak_after_line_limit():
             r"路径：\\?\Volume{12345678-1234-1234-1234-123456789abc}\n",
             ["happy"],
         ),
+        (
+            r'文件 "C:\Program Files\news\n&&happy&&"',
+            r'文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
+        (
+            r'文件 "\\server\shared folder\r\n&&happy&&"',
+            r'文件 "\\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'文件 "C:\Program Files\news"\n&&happy&&后文',
+            '文件 "C:\\Program Files\\news"\n后文',
+            ["happy"],
+        ),
+        (r'"普通 文本\n&&happy&&"', '"普通 文本\n"', ["happy"]),
         (r"确认?\n&&happy&&后文", "确认?\n后文", ["happy"]),
         (r"[文档](C:\docs)\n&&happy&&后文", "[文档](C:\\docs)\n后文", ["happy"]),
         (

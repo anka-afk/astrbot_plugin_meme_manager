@@ -183,6 +183,34 @@ async def test_tool_applies_custom_cleanup_after_newline_edits(
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
 
 
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_cleanup_matches_parsed_text_across_removed_reference_line(
+    reply_context, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    sender.content_cleanup_rule = r"DROP\nREMOVE"
+    result = await tool.call(
+        context,
+        messages=[
+            {
+                "type": "plain",
+                "text": "前文DROP\n[image ref 1] file:///tmp/sample.png",
+            },
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"REMOVE后文\n&&happy&&末尾"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文",
+        "后文\n末尾",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
 @pytest.mark.parametrize("probability", [0, 100])
 async def test_marker_only_never_sends_blank_or_claims_skipped_delivery(
     reply_context, probability

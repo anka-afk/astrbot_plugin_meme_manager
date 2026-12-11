@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from urllib.parse import unquote, urlsplit
 
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
@@ -25,6 +26,7 @@ _WINDOWS_PATH_WORD_RE = re.compile(
     rf"(?:^|(?<=[:'()\[\]{{}},;!]))(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})",
     re.IGNORECASE,
 )
+_DOUBLE_QUOTED_TEXT_RE = re.compile(r'"([^"\r\n]*)"')
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -155,6 +157,13 @@ def strip_internal_image_ref_lines(text: str) -> str:
         kept_lines.append(line)
 
     return "".join(kept_lines)
+
+
+def _iter_quoted_windows_path_spans(text: str) -> Iterator[tuple[int, int]]:
+    """按来源顺序定位可包含空格的双引号 Windows 路径。"""
+    for match in _DOUBLE_QUOTED_TEXT_RE.finditer(text):
+        if _WINDOWS_ABSOLUTE_PATH_RE.match(match[1]) or _UNC_PATH_RE.match(match[1]):
+            yield match.span(1)
 
 
 def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:

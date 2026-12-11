@@ -5,7 +5,11 @@ import re
 from bisect import bisect_right
 
 from .context import ContextScanner, is_escaped
-from .text_safety import _has_windows_path_suffix, strip_internal_image_ref_lines
+from .text_safety import (
+    _has_windows_path_suffix,
+    _iter_quoted_windows_path_spans,
+    strip_internal_image_ref_lines,
+)
 from .types import MemeToken, ParseResult
 
 
@@ -342,6 +346,8 @@ class MemeParser:
             self._emitted = 0
             return flushed_prefix
         protected_index = 0
+        quoted_paths = None
+        quoted_path = (0, 0)
         for match in self._markers.finditer(line):
             while (
                 protected_index < len(protected)
@@ -404,7 +410,18 @@ class MemeParser:
                         # 不从已闭合链接的目标地址推断后续文本中的路径。
                         boundary = bisect_right(link_ends, newline_start)
                         path_lower = link_ends[boundary - 1] if boundary else 0
-                        if not _has_windows_path_suffix(line, path_lower, start):
+                        # 按顺序检查带空格的引号路径，不为每个标记重扫本行。
+                        if quoted_paths is None:
+                            quoted_paths = _iter_quoted_windows_path_spans(line)
+                        while quoted_path[1] < start:
+                            quoted_path = next(quoted_paths, (len(line), len(line)))
+                        in_quoted_path = (
+                            path_lower <= quoted_path[0] <= newline_start
+                            and start < quoted_path[1]
+                        )
+                        if not in_quoted_path and not _has_windows_path_suffix(
+                            line, path_lower, start
+                        ):
                             start = newline_start
                             replacement = "\n"
                 edits.append((start, end, replacement))
