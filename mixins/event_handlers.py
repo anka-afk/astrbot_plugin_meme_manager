@@ -8,6 +8,7 @@ import random
 import re
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -711,6 +712,43 @@ class EventHandlerMixin:
                 normalized.append(component)
         return normalized
 
+    @staticmethod
+    def _apply_outgoing_plain_edits(
+        components: list, edits: Iterable[tuple[int, int, str]]
+    ) -> list:
+        """将有序且不重叠的编辑映射回用 LF 拼接的文本组件。
+
+        替换文本留在编辑起始组件，删除区间不影响其间的媒体组件。
+        """
+        remaining = iter(edits)
+        edit = next(remaining, None)
+        if edit is None:
+            return components
+        updated = []
+        offset = 0
+        for component in components:
+            if not isinstance(component, Plain):
+                updated.append(component)
+                continue
+            text = component.text
+            end_offset = offset + len(text)
+            cursor, pieces = 0, []
+            while edit is not None and edit[0] < end_offset:
+                start, end, replacement = edit
+                if end > offset:
+                    pieces.append(text[cursor : max(0, start - offset)])
+                    if start >= offset:
+                        pieces.append(replacement)
+                    cursor = min(len(text), end - offset)
+                    if end > end_offset:
+                        # 下一文本组件还需继续跳过此编辑的删除区间。
+                        break
+                edit = next(remaining, None)
+            pieces.append(text[cursor:])
+            updated.append(Plain("".join(pieces)))
+            offset = end_offset + 1
+        return updated
+
     def _find_custom_cleanup_spans(self, text: str) -> list[tuple[int, int]]:
         if (
             not self.content_cleanup_rule
@@ -1110,39 +1148,29 @@ class EventHandlerMixin:
         )
         parser.feed(text)
         parser.finish()
-        edits = parser.source_edits.copy()
-        edits.extend(
-            (start, end, "") for start, end in self._find_custom_cleanup_spans(text)
+        # 在保留媒体位置的同时，先生成已解析的文本，再运行自定义过滤规则。
+        components = self._apply_outgoing_plain_edits(components, parser.source_edits)
+        visible = "\n".join(c.text for c in components if isinstance(c, Plain))
+        components = self._apply_outgoing_plain_edits(
+            components,
+            (
+                (start, end, "")
+                for start, end in self._find_custom_cleanup_spans(visible)
+                if start < end
+            ),
         )
-        edits.sort()
         cleaned = []
-        offset = 0
         for component in components:
             if not isinstance(component, Plain):
                 cleaned.append(component)
                 continue
-            # 将来源坐标上的文本编辑映射回原始组件。
-            # 保留跨媒体的代码上下文，同时不移动媒体组件。
-            end_offset = offset + len(component.text)
-            cursor, pieces = 0, []
-            for start, end, replacement in edits:
-                if start >= end_offset or end <= offset:
-                    continue
-                local_start = max(0, start - offset)
-                if local_start >= cursor:
-                    pieces.append(component.text[cursor:local_start])
-                    if start >= offset:
-                        pieces.append(replacement)
-                cursor = max(cursor, min(len(component.text), end - offset))
-            pieces.append(component.text[cursor:])
-            value = "".join(pieces)
+            value = component.text
             # 最终过滤还会移除没有对应标记记录的未知标记。
             if getattr(self, "filter_all_tags", False):
                 value = MemeParser.parse(value, filter_all=True).text
             value = value.strip()
             if value:
                 cleaned.append(Plain(value))
-            offset = end_offset + 1
         ids = event.get_extra("meme_manager_semantic_selected_ids") or []
         emotions = event.get_extra("found_emotions") or []
         delivered = event.get_extra("meme_manager_tool_delivered_choices") or ()

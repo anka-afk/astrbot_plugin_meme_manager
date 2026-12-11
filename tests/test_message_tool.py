@@ -158,6 +158,31 @@ async def test_builtin_tool_applies_newline_edit_without_moving_media(
     assert isinstance(sent[1][1].chain[0], Image)
 
 
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_applies_custom_cleanup_after_newline_edits(
+    reply_context, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    sender.content_cleanup_rule = r"\\n|REMOVE(?=\n)|DROP\nREMOVE"
+    result = await tool.call(
+        context,
+        messages=[
+            {"type": "plain", "text": r"前文REMOVE\n&&happy&&后文DROP"},
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"REMOVE下段\r\n&&sad&&末尾"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文\n后文",
+        "下段\n末尾",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
 @pytest.mark.parametrize("probability", [0, 100])
 async def test_marker_only_never_sends_blank_or_claims_skipped_delivery(
     reply_context, probability

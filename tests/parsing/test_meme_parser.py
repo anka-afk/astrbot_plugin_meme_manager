@@ -50,6 +50,18 @@ def test_final_filter_does_not_leak_after_line_limit():
             r"路径 \\server\share\n 后文",
             ["happy"],
         ),
+        (r"路径:C:\work\report(1)\n&&happy&&", r"路径:C:\work\report(1)\n", ["happy"]),
+        (r"路径 C:\R&D\[draft]\n&&happy&&", r"路径 C:\R&D\[draft]\n", ["happy"]),
+        (
+            r"路径 \\server\share\report(1)\r\n&&happy&&",
+            r"路径 \\server\share\report(1)\r\n",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\n&&happy&&正文\n&&sad&&末尾",
+            "路径 C:\\n正文\n末尾",
+            ["happy", "sad"],
+        ),
         (r"`末尾\n`&&happy&&后文", r"`末尾\n`后文", ["happy"]),
         (r"`代码`\n&&happy&&后文", "`代码`\n后文", ["happy"]),
         (r"代码：`\n&&happy&&`", r"代码：`\n&&happy&&`", []),

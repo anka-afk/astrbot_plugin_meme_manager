@@ -17,8 +17,14 @@ _DATA_IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _BASE64_IMAGE_RE = re.compile(r"^base64://[a-z0-9+/=_-]+$", re.IGNORECASE)
-_WINDOWS_ABSOLUTE_PATH_RE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)
-_UNC_PATH_RE = re.compile(r"^(?:\\\\|//)[^\\/]+[\\/][^\\/]+")
+_WINDOWS_DRIVE_PREFIX = r"[a-z]:[\\/]"
+_UNC_PREFIX = r"(?:\\\\|//)[^\\/]+[\\/][^\\/]+"
+_WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}", re.IGNORECASE)
+_UNC_PATH_RE = re.compile(rf"^{_UNC_PREFIX}")
+_WINDOWS_PATH_WORD_RE = re.compile(
+    rf"(?:^|(?<=[:'()\[\]{{}},;!]))(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})",
+    re.IGNORECASE,
+)
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -156,11 +162,12 @@ def _has_windows_path_suffix(text: str, end: int) -> bool:
     start = end
     while start and not (
         text[start - 1].isspace()
-        or text[start - 1] in "&`\"'<>[](){}，。！？；：、,;!?"
+        or text[start - 1] in '`"<>|*?，。！？；：、'
+        or (start >= 2 and text.startswith("&&", start - 2, start))
     ):
         start -= 1
-    word = text[start:end]
-    return bool(_WINDOWS_ABSOLUTE_PATH_RE.match(word) or _UNC_PATH_RE.match(word))
+    # 括号等字符可引出路径，也可合法出现在路径内部。
+    return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))
 
 
 def _looks_like_path_token(cleaned: str) -> bool:
