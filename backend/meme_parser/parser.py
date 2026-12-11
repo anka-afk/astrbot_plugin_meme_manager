@@ -308,7 +308,9 @@ class MemeParser:
             else None
         )
         continued_context = self._context.active
-        protected, link_ends = self._context.scan(line, literal_ticks=literal_ticks)
+        protected, link_ends, markup_spans = self._context.scan(
+            line, literal_ticks=literal_ticks
+        )
         if (
             literal_ticks is None
             and not self._inline_limit
@@ -412,7 +414,9 @@ class MemeParser:
                         path_lower = link_ends[boundary - 1] if boundary else 0
                         # 按顺序检查带空格的引号路径，不为每个标记重扫本行。
                         if quoted_paths is None:
-                            quoted_paths = _iter_quoted_windows_path_spans(line)
+                            quoted_paths = _iter_quoted_windows_path_spans(
+                                line, markup_spans
+                            )
                         while quoted_path[1] < start:
                             quoted_path = next(quoted_paths, (len(line), len(line)))
                         in_quoted_path = (

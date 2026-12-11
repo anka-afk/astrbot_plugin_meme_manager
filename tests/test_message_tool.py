@@ -171,14 +171,14 @@ async def test_tool_keeps_quoted_path_and_media_order(reply_context, filter_all)
                 "text": r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"',
             },
             {"type": "mention_user", "mention_user_id": "42"},
-            {"type": "plain", "text": r"前文\r\n&&happy&&后文"},
+            {"type": "plain", "text": r'先看 `"C:\例子`前文\r\n&&happy&&后文"'},
         ],
     )
     assert result.startswith("Message sent")
     assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
     assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
         r'先看 `"`，文件 "C:\Program Files\news\n"',
-        "前文\n后文",
+        '先看 `"C:\\例子`前文\n后文"',
     ]
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
 

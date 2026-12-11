@@ -80,6 +80,26 @@ def test_final_filter_does_not_leak_after_line_limit():
         ),
         (r'"普通 文本\n&&happy&&"', '"普通 文本\n"', ["happy"]),
         (
+            r'先看 `"C:\例子`正文\n&&happy&&结束"',
+            '先看 `"C:\\例子`正文\n结束"',
+            ["happy"],
+        ),
+        (
+            r'先看 <!--"C:\说明-->正文\r\n&&happy&&结束"',
+            '先看 <!--"C:\\说明-->正文\n结束"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\说明 正文\n&&happy&&结束 `"`',
+            '先看 "C:\\Program Files\\说明 正文\n结束 `"`',
+            ["happy"],
+        ),
+        (
+            "先看 `跨行\n" + r'"C:\示例`正文\n&&happy&&结束"',
+            '先看 `跨行\n"C:\\示例`正文\n结束"',
+            ["happy"],
+        ),
+        (
             r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"，回复\n&&sad&&结束',
             r'先看 `"`，文件 "C:\Program Files\news\n"，回复' + "\n结束",
             ["happy", "sad"],

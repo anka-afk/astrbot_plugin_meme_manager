@@ -159,19 +159,31 @@ def strip_internal_image_ref_lines(text: str) -> str:
     return "".join(kept_lines)
 
 
-def _iter_quoted_windows_path_spans(text: str) -> Iterator[tuple[int, int]]:
-    """按来源顺序定位可包含空格的双引号 Windows 路径。"""
+def _iter_quoted_windows_path_spans(
+    text: str, markup_spans: list[tuple[int, int]]
+) -> Iterator[tuple[int, int]]:
+    """按来源顺序定位由普通正文双引号界定的 Windows 路径。"""
     start = None
+    protected_index = 0
     for boundary in _QUOTED_PATH_BOUNDARY_RE.finditer(text):
-        if boundary[0] != '"':
+        end = boundary.start()
+        while (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][1] <= end
+        ):
+            protected_index += 1
+        if boundary[0] != '"' or (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][0] <= end
+        ):
+            # 结构内的引号不能界定正文路径；它也不能是文件名的一部分。
             start = None
             continue
-        end = boundary.start()
         if start is not None:
             value = text[start:end]
             if _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value):
                 yield start, end
-        # 任一引号都可能是路径的开头；代码或正文里的孤立引号不应抢占它。
+        # 正文的任一引号都可能是路径开头；孤立引号不应抢占它。
         start = boundary.end()
 
 
