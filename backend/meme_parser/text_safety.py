@@ -26,7 +26,7 @@ _WINDOWS_PATH_WORD_RE = re.compile(
     rf"(?:^|(?<=[:'()\[\]{{}},;!]))(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})",
     re.IGNORECASE,
 )
-_DOUBLE_QUOTED_TEXT_RE = re.compile(r'"([^"\r\n]*)"')
+_QUOTED_PATH_BOUNDARY_RE = re.compile(r'["\r\n]')
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -161,9 +161,18 @@ def strip_internal_image_ref_lines(text: str) -> str:
 
 def _iter_quoted_windows_path_spans(text: str) -> Iterator[tuple[int, int]]:
     """按来源顺序定位可包含空格的双引号 Windows 路径。"""
-    for match in _DOUBLE_QUOTED_TEXT_RE.finditer(text):
-        if _WINDOWS_ABSOLUTE_PATH_RE.match(match[1]) or _UNC_PATH_RE.match(match[1]):
-            yield match.span(1)
+    start = None
+    for boundary in _QUOTED_PATH_BOUNDARY_RE.finditer(text):
+        if boundary[0] != '"':
+            start = None
+            continue
+        end = boundary.start()
+        if start is not None:
+            value = text[start:end]
+            if _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value):
+                yield start, end
+        # 任一引号都可能是路径的开头；代码或正文里的孤立引号不应抢占它。
+        start = boundary.end()
 
 
 def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:

@@ -159,6 +159,31 @@ async def test_builtin_tool_applies_newline_edit_without_moving_media(
 
 
 @pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_keeps_quoted_path_and_media_order(reply_context, filter_all):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    result = await tool.call(
+        context,
+        messages=[
+            {
+                "type": "plain",
+                "text": r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"',
+            },
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"前文\r\n&&happy&&后文"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        r'先看 `"`，文件 "C:\Program Files\news\n"',
+        "前文\n后文",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
 async def test_tool_applies_custom_cleanup_after_newline_edits(
     reply_context, filter_all
 ):

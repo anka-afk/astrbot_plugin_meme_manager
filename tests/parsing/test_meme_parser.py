@@ -79,6 +79,26 @@ def test_final_filter_does_not_leak_after_line_limit():
             ["happy"],
         ),
         (r'"普通 文本\n&&happy&&"', '"普通 文本\n"', ["happy"]),
+        (
+            r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"，回复\n&&sad&&结束',
+            r'先看 `"`，文件 "C:\Program Files\news\n"，回复' + "\n结束",
+            ["happy", "sad"],
+        ),
+        (
+            r'先看 ["文档](help)，文件 "C:\Program Files\news\n&&happy&&"',
+            r'先看 ["文档](help)，文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 <!--"-->，文件 "\\server\shared folder\r\n&&happy&&"',
+            r'先看 <!--"-->，文件 "\\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 \"，文件 "C:\Program Files\news\n&&happy&&"',
+            r'先看 \"，文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
         (r"确认?\n&&happy&&后文", "确认?\n后文", ["happy"]),
         (r"[文档](C:\docs)\n&&happy&&后文", "[文档](C:\\docs)\n后文", ["happy"]),
         (
