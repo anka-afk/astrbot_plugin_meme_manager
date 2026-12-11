@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from urllib.parse import unquote, urlsplit
 
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
@@ -17,8 +18,17 @@ _DATA_IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _BASE64_IMAGE_RE = re.compile(r"^base64://[a-z0-9+/=_-]+$", re.IGNORECASE)
-_WINDOWS_ABSOLUTE_PATH_RE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)
-_UNC_PATH_RE = re.compile(r"^(?:\\\\|//)[^\\/]+[\\/][^\\/]+")
+_WINDOWS_DRIVE_PREFIX = r"[A-Za-z]:[\\/]"
+_UNC_PREFIX = r"(?:\\\\|//)[^\\/]+[\\/][^\\/]+"
+_WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}")
+_UNC_PATH_RE = re.compile(rf"^{_UNC_PREFIX}")
+_WINDOWS_PATH_WORD_RE = re.compile(
+    rf"(?:^|(?<=[:'()\[\]{{}},;!，。！？；：、]))"
+    rf"(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})"
+)
+_WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
+_QUOTED_PATH_BOUNDARY_RE = re.compile(r'["\r\n]')
+_QUOTED_PATH_FORBIDDEN_RE = re.compile(r"[<>|?*\x00-\x1f]")
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -149,6 +159,81 @@ def strip_internal_image_ref_lines(text: str) -> str:
         kept_lines.append(line)
 
     return "".join(kept_lines)
+
+
+def is_escaped(text: str, position: int) -> bool:
+    """检查来源文本指定位置的 Markdown 转义奇偶性。
+
+    Args:
+        text: 原始来源文本。
+        position: 可能的分隔符位置。
+
+    Returns:
+        分隔符前是否有奇数个反斜杠。
+    """
+    cursor = position
+    while cursor and text[cursor - 1] == "\\":
+        cursor -= 1
+    return (position - cursor) % 2 == 1
+
+
+def _iter_quoted_windows_path_spans(
+    text: str, markup_spans: list[tuple[int, int]]
+) -> Iterator[tuple[int, int]]:
+    """按来源顺序定位由普通正文双引号界定的 Windows 路径。"""
+    start = None
+    protected_index = 0
+    for boundary in _QUOTED_PATH_BOUNDARY_RE.finditer(text):
+        end = boundary.start()
+        while (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][1] <= end
+        ):
+            protected_index += 1
+        if boundary[0] != '"' or (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][0] <= end
+        ):
+            # 结构内的引号不能界定正文路径；它也不能是文件名的一部分。
+            start = None
+            continue
+        if start is not None:
+            value = text[start:end]
+            prefix_size = (
+                len(_WINDOWS_EXTENDED_PREFIX)
+                if value.startswith(_WINDOWS_EXTENDED_PREFIX)
+                else 0
+            )
+            if (
+                _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value)
+            ) and not _QUOTED_PATH_FORBIDDEN_RE.search(value, prefix_size):
+                yield start, end
+        # 反斜杠可作为路径尾部的分隔符，但转义引号不能开启新路径。
+        start = None if is_escaped(text, end) else boundary.end()
+
+
+def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
+    """检查紧邻标记的前一个词是否以 Windows 盘符或 UNC 路径开头。"""
+    start = end
+    while start > lower:
+        previous = text[start - 1]
+        # 问号通常分隔普通文本，但也是 Windows 扩展命名空间前缀的一部分。
+        if (
+            previous.isspace()
+            or previous in '`"<>|*'
+            or (
+                previous == "?"
+                and not (
+                    start - 3 >= lower
+                    and text.startswith(_WINDOWS_EXTENDED_PREFIX, start - 3, end)
+                )
+            )
+            or (start - 2 >= lower and text.startswith("&&", start - 2, start))
+        ):
+            break
+        start -= 1
+    # 括号和全角标点可引出路径，也可合法出现在同一文件名内。
+    return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))
 
 
 def _looks_like_path_token(cleaned: str) -> bool:

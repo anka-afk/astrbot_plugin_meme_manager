@@ -403,6 +403,28 @@ async def test_nonstream_reply_cleans_known_and_unknown_tags(reply_context):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("escape", [r"\n", r"\r\n"])
+async def test_nonstream_reply_normalizes_newline_before_meme(reply_context, escape):
+    sender, event, state, _ = reply_context
+    sender.emotions_probability = 100
+    response = LLMResponse(
+        role="assistant", completion_text=f"前文{escape}&&happy&&后文"
+    )
+    await sender._resp_impl(event, response)
+    assert response.completion_text == "前文\n后文"
+    state["result"] = MessageEventResult(
+        chain=[Plain(response.completion_text)],
+        result_content_type=ResultContentType.LLM_RESULT,
+    )
+    await sender._on_decorating_result_impl(event)
+    assert [part.text for part in state["result"].chain if isinstance(part, Plain)] == [
+        "前文\n后文"
+    ]
+    await sender._after_message_sent_impl(event)
+    sender._send_meme_image.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_stream_uses_pack_and_semantics_initialized_inside_source(reply_context):
     sender, event, state, _ = reply_context
     sender._semantic_mode_active = lambda event: bool(state.get("semantic"))

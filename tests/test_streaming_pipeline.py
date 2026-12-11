@@ -34,8 +34,9 @@ from astrbot.core.star.star_handler import EventType
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("semantic", [False, True])
+@pytest.mark.parametrize("escape", ["", r"\n", r"\r\n"])
 async def test_plugin_stream_delivers_without_final_decoration(
-    reply_context, monkeypatch, semantic
+    reply_context, monkeypatch, semantic, escape
 ):
     sender, _, _, root = reply_context
     sender.trigger_scope = "chat_and_plugin_llm"
@@ -90,7 +91,9 @@ async def test_plugin_stream_delivers_without_final_decoration(
     ctx = SimpleNamespace(
         astrbot_config=config, plugin_manager=SimpleNamespace(context=context)
     )
-    text = f"Hello &&{selected_id if semantic else 'happy'}&&"
+    tag = f"&&{selected_id if semantic else 'happy'}&&"
+    chunks = ["Hello", *escape, tag, "world"] if escape else ["Hello ", tag]
+    text = "".join(chunks)
     response = LLMResponse(role="assistant", completion_text=text)
     request = ProviderRequest(prompt="hello")
 
@@ -109,7 +112,8 @@ async def test_plugin_stream_delivers_without_final_decoration(
 
         class TestSession(AgentSession):
             async def execute_turn(self, turn):
-                turn.emit(TextDelta(message_id="reply", part_index=0, text=text))
+                for chunk in chunks:
+                    turn.emit(TextDelta(message_id="reply", part_index=0, text=chunk))
                 await sender._resp_impl(event, response)
                 return TurnResult(content=(PlainOutput(text=response.completion_text),))
 
@@ -176,7 +180,8 @@ async def test_plugin_stream_delivers_without_final_decoration(
         monkeypatch.setattr(internal, "call_event_hook", hook)
 
         async def run(agent, *_args, **_kwargs):
-            yield MessageChain([Plain(text)])
+            for chunk in chunks:
+                yield MessageChain([Plain(chunk)])
             await sender._resp_impl(event, response)
 
         monkeypatch.setattr(internal, "run_agent", run)
@@ -227,7 +232,9 @@ async def test_plugin_stream_delivers_without_final_decoration(
     original_send.assert_not_awaited()
     assert not event.get_extra("found_emotions")
     assert not event.get_extra("meme_manager_semantic_selected_ids")
-    assert "".join(output) == "Hello "
+    assert "".join(output) == ("Hello\nworld" if escape else "Hello ")
+    if escape:
+        assert response.completion_text == "Hello\nworld"
 
 
 @pytest.mark.asyncio

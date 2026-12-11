@@ -8,6 +8,7 @@ import random
 import re
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -711,6 +712,39 @@ class EventHandlerMixin:
                 normalized.append(component)
         return normalized
 
+    @staticmethod
+    def _apply_outgoing_text_edits(
+        parts: list[str], edits: Iterable[tuple[int, int, str]]
+    ) -> list[str]:
+        """将有序且不重叠的编辑映射回连续文本片段及其虚拟分隔符。
+
+        替换文本留在编辑起始片段；保留空片段以便恢复原来的组件位置。
+        """
+        remaining = iter(edits)
+        edit = next(remaining, None)
+        if edit is None:
+            return parts
+        updated = []
+        offset = 0
+        for text in parts:
+            end_offset = offset + len(text)
+            cursor, pieces = 0, []
+            while edit is not None and edit[0] < end_offset:
+                start, end, replacement = edit
+                if end > offset:
+                    pieces.append(text[cursor : max(0, start - offset)])
+                    if start >= offset:
+                        pieces.append(replacement)
+                    cursor = min(len(text), end - offset)
+                    if end > end_offset:
+                        # 下一片段还需继续跳过此编辑的删除区间。
+                        break
+                edit = next(remaining, None)
+            pieces.append(text[cursor:])
+            updated.append("".join(pieces))
+            offset = end_offset
+        return updated
+
     def _find_custom_cleanup_spans(self, text: str) -> list[tuple[int, int]]:
         if (
             not self.content_cleanup_rule
@@ -752,7 +786,13 @@ class EventHandlerMixin:
         return cleaned
 
     def _make_meme_parser(
-        self, categories, *, semantic=False, fallbacks=True, final_cleanup=False
+        self,
+        categories,
+        *,
+        semantic=False,
+        fallbacks=True,
+        final_cleanup=False,
+        record_source_edits=False,
     ):
         """根据当前插件设置构建隔离的解析器。
 
@@ -761,6 +801,7 @@ class EventHandlerMixin:
             semantic: 是否接受语义 ID 而不是分类。
             fallbacks: 是否允许独立或重复分类。
             final_cleanup: 此解析器是否处理最终投递文本。
+            record_source_edits: 是否保留用于重建消息组件的标记编辑。
 
         Returns:
             不共享可变请求状态的新解析器。
@@ -782,6 +823,7 @@ class EventHandlerMixin:
             remove_invalid=self.remove_invalid_alternative_markup,
             strip_references=True,
             filter_all=final_cleanup and getattr(self, "filter_all_tags", False),
+            record_source_edits=record_source_edits,
         )
 
     def _extract_marked_emotions_from_text(
@@ -1091,48 +1133,47 @@ class EventHandlerMixin:
             干净的组件、所选图片及转换文件归属。
         """
         components = self._normalize_outgoing_message_components(message)
-        text = "\n".join(c.text for c in components if isinstance(c, Plain))
+        text_parts = []
+        for component in components:
+            if isinstance(component, Plain):
+                if text_parts:
+                    text_parts.append("\n")
+                text_parts.append(component.text)
+        text = "".join(text_parts)
         response = LLMResponse(role="assistant", completion_text=text)
         await self._resp_impl(event, response)
         context = self._resolve_runtime_pack_context(event=event)
         semantic = self._semantic_mode_active(event)
         categories = runtime_category_mapping(context.get("category_mapping") or {})
         parser = self._make_meme_parser(
-            categories, semantic=semantic, final_cleanup=True
+            categories, semantic=semantic, final_cleanup=True, record_source_edits=True
         )
         parser.feed(text)
         parser.finish()
-        edits = [(token.start, token.end) for token in parser.tokens]
-        edits.extend(self._find_custom_cleanup_spans(text))
-        edits.sort()
+        # 保留虚拟 LF 的编辑，使清理规则看到与解析结果一致的文本。
+        text_parts = self._apply_outgoing_text_edits(text_parts, parser.source_edits)
+        visible = "".join(text_parts)
+        text_parts = self._apply_outgoing_text_edits(
+            text_parts,
+            (
+                (start, end, "")
+                for start, end in self._find_custom_cleanup_spans(visible)
+                if start < end
+            ),
+        )
         cleaned = []
-        offset = 0
+        cleaned_texts = iter(text_parts[::2])
         for component in components:
             if not isinstance(component, Plain):
                 cleaned.append(component)
                 continue
-            # 将来源坐标上的文本编辑映射回原始组件。
-            # 保留跨媒体的代码上下文，同时不移动媒体组件。
-            end_offset = offset + len(component.text)
-            cursor, pieces = 0, []
-            for start, end in edits:
-                if start >= end_offset or end <= offset:
-                    continue
-                start, end = (
-                    max(0, start - offset),
-                    min(len(component.text), end - offset),
-                )
-                pieces.append(component.text[cursor : max(cursor, start)])
-                cursor = max(cursor, end)
-            pieces.append(component.text[cursor:])
-            value = "".join(pieces)
+            value = next(cleaned_texts)
             # 最终过滤还会移除没有对应标记记录的未知标记。
             if getattr(self, "filter_all_tags", False):
                 value = MemeParser.parse(value, filter_all=True).text
             value = value.strip()
             if value:
                 cleaned.append(Plain(value))
-            offset = end_offset + 1
         ids = event.get_extra("meme_manager_semantic_selected_ids") or []
         emotions = event.get_extra("found_emotions") or []
         delivered = event.get_extra("meme_manager_tool_delivered_choices") or ()

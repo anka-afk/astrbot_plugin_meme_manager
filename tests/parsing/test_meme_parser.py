@@ -31,6 +31,183 @@ def test_final_filter_does_not_leak_after_line_limit():
     ("text", "visible", "selected"),
     [
         ("好的 &&happy&&！", "好的 ！", ["happy"]),
+        (r"你好。\n&&happy&&", "你好。\n", ["happy"]),
+        (r"你好。\r\n&&happy&&", "你好。\n", ["happy"]),
+        ("你好。\n&&happy&&", "你好。\n", ["happy"]),
+        (r"你好。\n&&unknown&&", r"你好。\n&&unknown&&", []),
+        (r"你好。\\n&&happy&&", r"你好。\\n", ["happy"]),
+        (r"前文\\r\n&&happy&&后文", "前文\\\\r\n后文", ["happy"]),
+        (r"前文\r\\n&&happy&&后文", r"前文\r\\n后文", ["happy"]),
+        (r"前文\\\n&&happy&&后文", "前文\\\\\n后文", ["happy"]),
+        (r"前文\n&&happy&&中段\r\n&&sad&&后文", "前文\n中段\n后文", ["happy", "sad"]),
+        (r"前文\n 后文", r"前文\n 后文", []),
+        (r"前文\n &&happy&&后文", r"前文\n 后文", ["happy"]),
+        (r"前文\n [happy] 后文", r"前文\n  后文", ["happy"]),
+        (r"路径 C:\n&&happy&& 后文", r"路径 C:\n 后文", ["happy"]),
+        (r"路径：C:\work\r\n&&happy&& 后文", r"路径：C:\work\r\n 后文", ["happy"]),
+        pytest.param(
+            r"路径：C:\work\报表，终稿\n&&happy&& 后文",
+            r"路径：C:\work\报表，终稿\n 后文",
+            ["happy"],
+            id="windows-drive-path-with-cjk-punctuation",
+        ),
+        pytest.param(
+            r"路径：\\server\share\报表；终稿\r\n&&happy&& 后文",
+            r"路径：\\server\share\报表；终稿\r\n 后文",
+            ["happy"],
+            id="windows-unc-path-with-cjk-punctuation",
+        ),
+        pytest.param(
+            r"常量 K:\n&&happy&& 后文",
+            "常量 K:\n 后文",
+            ["happy"],
+            id="non-ascii-drive-letter-is-prose",
+        ),
+        pytest.param(
+            r"普通正文，接着\n&&happy&& 后文",
+            "普通正文，接着\n 后文",
+            ["happy"],
+            id="cjk-punctuation-without-path",
+        ),
+        (
+            r"路径 \\server\share\n&&happy&& 后文",
+            r"路径 \\server\share\n 后文",
+            ["happy"],
+        ),
+        (r"路径:C:\work\report(1)\n&&happy&&", r"路径:C:\work\report(1)\n", ["happy"]),
+        (r"路径 C:\R&D\[draft]\n&&happy&&", r"路径 C:\R&D\[draft]\n", ["happy"]),
+        (r"路径：\\?\C:\work\n&&happy&&", r"路径：\\?\C:\work\n", ["happy"]),
+        (
+            r"路径：\\?\UNC\server\share\r\n&&happy&&",
+            r"路径：\\?\UNC\server\share\r\n",
+            ["happy"],
+        ),
+        (
+            r"路径：\\?\Volume{12345678-1234-1234-1234-123456789abc}\n&&happy&&",
+            r"路径：\\?\Volume{12345678-1234-1234-1234-123456789abc}\n",
+            ["happy"],
+        ),
+        (
+            r'文件 "C:\Program Files\news\n&&happy&&"',
+            r'文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
+        (
+            r'文件 "\\server\shared folder\r\n&&happy&&"',
+            r'文件 "\\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'文件 "C:\Program Files\news"\n&&happy&&后文',
+            '文件 "C:\\Program Files\\news"\n后文',
+            ["happy"],
+        ),
+        (r'"普通 文本\n&&happy&&"', '"普通 文本\n"', ["happy"]),
+        (
+            r'先看 \"C:\Program Files 提示\n&&happy&&后文"',
+            '先看 \\"C:\\Program Files 提示\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\notes <!--示例-->正文\r\n&&happy&&后文"',
+            '先看 "C:\\Program Files\\notes <!--示例-->正文\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\notes | 正文\n&&happy&&后文"',
+            '先看 "C:\\Program Files\\notes | 正文\n后文"',
+            ["happy"],
+        ),
+        (
+            r'先看 "\\?\C:\Program Files\n&&happy&&\"',
+            r'先看 "\\?\C:\Program Files\n\"',
+            ["happy"],
+        ),
+        (
+            r'先看 "\\?\UNC\server\shared folder\r\n&&happy&&"',
+            r'先看 "\\?\UNC\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\report[final[1]]\n&&happy&&"',
+            r'先看 "C:\Program Files\report[final[1]]\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 `"C:\例子`正文\n&&happy&&结束"',
+            '先看 `"C:\\例子`正文\n结束"',
+            ["happy"],
+        ),
+        (
+            r'先看 <!--"C:\说明-->正文\r\n&&happy&&结束"',
+            '先看 <!--"C:\\说明-->正文\n结束"',
+            ["happy"],
+        ),
+        (
+            r'先看 "C:\Program Files\说明 正文\n&&happy&&结束 `"`',
+            '先看 "C:\\Program Files\\说明 正文\n结束 `"`',
+            ["happy"],
+        ),
+        (
+            "先看 `跨行\n" + r'"C:\示例`正文\n&&happy&&结束"',
+            '先看 `跨行\n"C:\\示例`正文\n结束"',
+            ["happy"],
+        ),
+        (
+            r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"，回复\n&&sad&&结束',
+            r'先看 `"`，文件 "C:\Program Files\news\n"，回复' + "\n结束",
+            ["happy", "sad"],
+        ),
+        (
+            r'先看 ["文档](help)，文件 "C:\Program Files\news\n&&happy&&"',
+            r'先看 ["文档](help)，文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 <!--"-->，文件 "\\server\shared folder\r\n&&happy&&"',
+            r'先看 <!--"-->，文件 "\\server\shared folder\r\n"',
+            ["happy"],
+        ),
+        (
+            r'先看 \"，文件 "C:\Program Files\news\n&&happy&&"',
+            r'先看 \"，文件 "C:\Program Files\news\n"',
+            ["happy"],
+        ),
+        (r"确认?\n&&happy&&后文", "确认?\n后文", ["happy"]),
+        (r"[文档](C:\docs)\n&&happy&&后文", "[文档](C:\\docs)\n后文", ["happy"]),
+        (
+            r"[文档](\\server\share)已就绪\r\n&&happy&&后文",
+            "[文档](\\\\server\\share)已就绪\n后文",
+            ["happy"],
+        ),
+        (
+            "[文档](target(\n" + r"C:\docs))\n&&happy&&后文",
+            "[文档](target(\nC:\\docs))\n后文",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\work!draft\n&&happy&&",
+            r"路径 C:\work!draft\n",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\work\report[final[1]]\n&&happy&&",
+            r"路径 C:\work\report[final[1]]\n",
+            ["happy"],
+        ),
+        (
+            r"路径 \\server\share\report(1)\r\n&&happy&&",
+            r"路径 \\server\share\report(1)\r\n",
+            ["happy"],
+        ),
+        (
+            r"路径 C:\n&&happy&&正文\n&&sad&&末尾",
+            "路径 C:\\n正文\n末尾",
+            ["happy", "sad"],
+        ),
+        (r"`末尾\n`&&happy&&后文", r"`末尾\n`后文", ["happy"]),
+        (r"`代码`\n&&happy&&后文", "`代码`\n后文", ["happy"]),
+        (r"代码：`\n&&happy&&`", r"代码：`\n&&happy&&`", []),
         ("[sad] &&happy&& (sad)", "  ", ["sad", "happy"]),
         ("&&happy&&&&sad&&", "", ["happy", "sad"]),
         ("&&自定义&&", "", ["自定义"]),
@@ -101,6 +278,26 @@ def test_batch_and_every_chunk_boundary_are_equivalent(text, visible, selected):
         assert parser.finish() == ""
         for token in parser.tokens:
             assert text[token.start : token.end] == token.raw
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
+def test_source_edits_include_replacements_without_changing_semantic_tokens(filter_all):
+    text = "标题\n" + r"前文\r\n&&meme:abcdef123456&&后文"
+    marker = "&&meme:abcdef123456&&"
+    marker_start = text.index(marker)
+    marker_end = marker_start + len(marker)
+    for split in range(len(text) + 1):
+        parser = MemeParser(
+            semantic=True, filter_all=filter_all, record_source_edits=True
+        )
+        visible = (
+            parser.feed(text[:split]) + parser.feed(text[split:]) + parser.finish()
+        )
+        assert visible == "标题\n前文\n后文"
+        assert parser.selections == ["meme:abcdef123456"]
+        assert parser.source_edits == [(text.index(r"\r\n"), marker_end, "\n")]
+        (token,) = parser.tokens
+        assert (token.start, token.end, token.raw) == (marker_start, marker_end, marker)
 
 
 def test_invalid_inline_strict_marker_is_not_consumed():

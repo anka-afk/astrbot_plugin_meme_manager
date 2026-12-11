@@ -130,6 +130,112 @@ async def test_builtin_category_send_preserves_media_and_deduplicates_final(
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
 
 
+@pytest.mark.parametrize("escape", [r"\n", r"\r\n"])
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_builtin_tool_applies_newline_edit_without_moving_media(
+    reply_context, escape, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    result = await tool.call(
+        context,
+        messages=[
+            {"type": "plain", "text": f"前文{escape}&&happy&&后文"},
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "image", "url": "https://example.com/original.png"},
+            {"type": "plain", "text": "最后一段"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert len(sent) == 2
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Image, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文\n后文",
+        "最后一段",
+    ]
+    assert len(sent[1][1].chain) == 1
+    assert isinstance(sent[1][1].chain[0], Image)
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_keeps_quoted_path_and_media_order(reply_context, filter_all):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    result = await tool.call(
+        context,
+        messages=[
+            {
+                "type": "plain",
+                "text": r'先看 `"`，文件 "C:\Program Files\news\n&&happy&&"',
+            },
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r'先看 `"C:\例子`前文\r\n&&happy&&后文"'},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        r'先看 `"`，文件 "C:\Program Files\news\n"',
+        '先看 `"C:\\例子`前文\n后文"',
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_applies_custom_cleanup_after_newline_edits(
+    reply_context, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    sender.content_cleanup_rule = r"\\n|REMOVE(?=\n)|DROP\nREMOVE"
+    result = await tool.call(
+        context,
+        messages=[
+            {"type": "plain", "text": r"前文REMOVE\n&&happy&&后文DROP"},
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"REMOVE下段\r\n&&sad&&末尾"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文\n后文",
+        "下段\n末尾",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_cleanup_matches_parsed_text_across_removed_reference_line(
+    reply_context, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    sender.content_cleanup_rule = r"DROP\nREMOVE"
+    result = await tool.call(
+        context,
+        messages=[
+            {
+                "type": "plain",
+                "text": "前文DROP\n[image ref 1] file:///tmp/sample.png",
+            },
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"REMOVE后文\n&&happy&&末尾"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文",
+        "后文\n末尾",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
 @pytest.mark.parametrize("probability", [0, 100])
 async def test_marker_only_never_sends_blank_or_claims_skipped_delivery(
     reply_context, probability
@@ -506,7 +612,10 @@ async def test_adapter_component_replacement_preserves_delivery_accounting(
     assert len(sender._delivery_history.recent(ORIGIN)) == 1
 
 
-async def test_public_compatibility_send_reuses_selection_and_cleanup(reply_context):
+@pytest.mark.parametrize("escape", [r"\n", r"\r\n"])
+async def test_public_compatibility_send_reuses_selection_and_cleanup(
+    reply_context, escape
+):
     sender, event, state, root = reply_context
     wire(sender, event, state)
     temporary = root / "compat.gif"
@@ -517,8 +626,8 @@ async def test_public_compatibility_send_reuses_selection_and_cleanup(reply_cont
 
     sender._convert_to_gif = convert
     event.send = AsyncMock()
-    result = await sender.compat_send_message(event, "Hello &&happy&&")
+    result = await sender.compat_send_message(event, f"Hello{escape}&&happy&&world")
     assert result["sent_images_count"] == 1
-    assert event.send.await_args.args[0].get_plain_text() == "Hello"
+    assert event.send.await_args.args[0].get_plain_text() == "Hello\nworld"
     assert not temporary.exists()
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
