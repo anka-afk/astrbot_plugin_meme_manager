@@ -160,11 +160,19 @@ def strip_internal_image_ref_lines(text: str) -> str:
 def _has_windows_path_suffix(text: str, end: int) -> bool:
     """检查紧邻标记的前一个词是否以 Windows 盘符或 UNC 路径开头。"""
     start = end
-    while start and not (
-        text[start - 1].isspace()
-        or text[start - 1] in '`"<>|*?，。！？；：、'
-        or (start >= 2 and text.startswith("&&", start - 2, start))
-    ):
+    while start:
+        previous = text[start - 1]
+        # 问号通常分隔普通文本，但也是 Windows 扩展命名空间前缀的一部分。
+        if (
+            previous.isspace()
+            or previous in '`"<>|*，。！？；：、'
+            or (
+                previous == "?"
+                and not (start >= 3 and text.startswith("\\\\?\\", start - 3, end))
+            )
+            or (start >= 2 and text.startswith("&&", start - 2, start))
+        ):
+            break
         start -= 1
     # 括号等字符可引出路径，也可合法出现在路径内部。
     return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))

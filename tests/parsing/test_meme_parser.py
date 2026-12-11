@@ -52,6 +52,18 @@ def test_final_filter_does_not_leak_after_line_limit():
         ),
         (r"路径:C:\work\report(1)\n&&happy&&", r"路径:C:\work\report(1)\n", ["happy"]),
         (r"路径 C:\R&D\[draft]\n&&happy&&", r"路径 C:\R&D\[draft]\n", ["happy"]),
+        (r"路径：\\?\C:\work\n&&happy&&", r"路径：\\?\C:\work\n", ["happy"]),
+        (
+            r"路径：\\?\UNC\server\share\r\n&&happy&&",
+            r"路径：\\?\UNC\server\share\r\n",
+            ["happy"],
+        ),
+        (
+            r"路径：\\?\Volume{12345678-1234-1234-1234-123456789abc}\n&&happy&&",
+            r"路径：\\?\Volume{12345678-1234-1234-1234-123456789abc}\n",
+            ["happy"],
+        ),
+        (r"确认?\n&&happy&&后文", "确认?\n后文", ["happy"]),
         (
             r"路径 \\server\share\report(1)\r\n&&happy&&",
             r"路径 \\server\share\report(1)\r\n",
