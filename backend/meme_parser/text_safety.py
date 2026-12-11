@@ -18,13 +18,13 @@ _DATA_IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _BASE64_IMAGE_RE = re.compile(r"^base64://[a-z0-9+/=_-]+$", re.IGNORECASE)
-_WINDOWS_DRIVE_PREFIX = r"[a-z]:[\\/]"
+_WINDOWS_DRIVE_PREFIX = r"[A-Za-z]:[\\/]"
 _UNC_PREFIX = r"(?:\\\\|//)[^\\/]+[\\/][^\\/]+"
-_WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}", re.IGNORECASE)
+_WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}")
 _UNC_PATH_RE = re.compile(rf"^{_UNC_PREFIX}")
 _WINDOWS_PATH_WORD_RE = re.compile(
-    rf"(?:^|(?<=[:'()\[\]{{}},;!]))(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})",
-    re.IGNORECASE,
+    rf"(?:^|(?<=[:'()\[\]{{}},;!，。！？；：、]))"
+    rf"(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})"
 )
 _WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
 _QUOTED_PATH_BOUNDARY_RE = re.compile(r'["\r\n]')
@@ -220,7 +220,7 @@ def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
         # 问号通常分隔普通文本，但也是 Windows 扩展命名空间前缀的一部分。
         if (
             previous.isspace()
-            or previous in '`"<>|*，。！？；：、'
+            or previous in '`"<>|*'
             or (
                 previous == "?"
                 and not (
@@ -232,7 +232,7 @@ def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
         ):
             break
         start -= 1
-    # 括号等字符可引出路径，也可合法出现在路径内部。
+    # 括号和全角标点可引出路径，也可合法出现在同一文件名内。
     return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))
 
 

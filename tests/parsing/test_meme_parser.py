@@ -45,6 +45,30 @@ def test_final_filter_does_not_leak_after_line_limit():
         (r"前文\n [happy] 后文", r"前文\n  后文", ["happy"]),
         (r"路径 C:\n&&happy&& 后文", r"路径 C:\n 后文", ["happy"]),
         (r"路径：C:\work\r\n&&happy&& 后文", r"路径：C:\work\r\n 后文", ["happy"]),
+        pytest.param(
+            r"路径：C:\work\报表，终稿\n&&happy&& 后文",
+            r"路径：C:\work\报表，终稿\n 后文",
+            ["happy"],
+            id="windows-drive-path-with-cjk-punctuation",
+        ),
+        pytest.param(
+            r"路径：\\server\share\报表；终稿\r\n&&happy&& 后文",
+            r"路径：\\server\share\报表；终稿\r\n 后文",
+            ["happy"],
+            id="windows-unc-path-with-cjk-punctuation",
+        ),
+        pytest.param(
+            r"常量 K:\n&&happy&& 后文",
+            "常量 K:\n 后文",
+            ["happy"],
+            id="non-ascii-drive-letter-is-prose",
+        ),
+        pytest.param(
+            r"普通正文，接着\n&&happy&& 后文",
+            "普通正文，接着\n 后文",
+            ["happy"],
+            id="cjk-punctuation-without-path",
+        ),
         (
             r"路径 \\server\share\n&&happy&& 后文",
             r"路径 \\server\share\n 后文",
