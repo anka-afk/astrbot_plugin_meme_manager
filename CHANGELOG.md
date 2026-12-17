@@ -2,6 +2,13 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.5.5
+
+- **修复表情标签前的换行显示**。模型在有效表情标签前直接输出 `\n` 或 `\r\n` 时，消息中会显示真正的换行。普通回复、流式回复、内置 `send_message_to_user` 工具和插件联动接口均已适配。[#242](https://github.com/anka-afk/astrbot_plugin_meme_manager/pull/242)
+- **保留原文中的反斜杠**。代码片段、可识别的 Windows 路径和已转义的反斜杠保持原样。语义图片 ID 只有在目标会话的图包中找到对应图片时才会触发换行。
+
+升级后请重载插件。
+
 ## v5.5.4
 
 - **修复 FAISS 多线程检索/构建触发 `libgomp` 线程与内存泄漏**：在 `backend/semantic/index.py` 新增带可重入锁的 `_single_thread_faiss` 上下文管理器，在 `rank_candidates`（`normalize_L2`、`index.search`）、`persist_index`（`IndexFlatIP`、`IndexIDMap2`、`normalize_L2`、`add_with_ids`）、`_read_faiss_index`、`_write_faiss_index` 及 `_reconstruct_reusable_vectors` 等全部 FAISS 调用期间临时将 `faiss.omp_set_num_threads(1)`，退出时在 `finally` 中恢复原线程数；既根治多核 Linux 下 `asyncio.to_thread` 工作线程永久滞留 `libgomp` 线程池与 glibc arena 的问题，又避免跨平台并发修改 OpenMP 线程数互相覆盖，且不影响同进程其他插件的多核性能。[#240](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/240)
