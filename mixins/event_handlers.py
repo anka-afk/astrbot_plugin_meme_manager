@@ -16,7 +16,7 @@ from typing import Any
 from PIL import Image as PILImage
 
 from astrbot.api import ToolSet, logger
-from astrbot.api.event import AstrMessageEvent, MessageChain, ResultContentType, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, ResultContentType
 from astrbot.api.message_components import (
     At,
     BaseMessageComponent,
@@ -716,9 +716,14 @@ class EventHandlerMixin:
     def _apply_outgoing_text_edits(
         parts: list[str], edits: Iterable[tuple[int, int, str]]
     ) -> list[str]:
-        """将有序且不重叠的编辑映射回连续文本片段及其虚拟分隔符。
+        """Apply replacements without moving message components.
 
-        替换文本留在编辑起始片段；保留空片段以便恢复原来的组件位置。
+        Args:
+            parts: Plain text interleaved with virtual line separators.
+            edits: Ordered, non-overlapping source ranges and replacement text.
+
+        Returns:
+            One string per part, with each replacement in its starting part.
         """
         remaining = iter(edits)
         edit = next(remaining, None)
@@ -737,7 +742,7 @@ class EventHandlerMixin:
                         pieces.append(replacement)
                     cursor = min(len(text), end - offset)
                     if end > end_offset:
-                        # 下一片段还需继续跳过此编辑的删除区间。
+                        # Continue this deletion in the next component.
                         break
                 edit = next(remaining, None)
             pieces.append(text[cursor:])
@@ -769,15 +774,39 @@ class EventHandlerMixin:
             )
         ]
 
-    def _clean_outgoing_plain_text(self, event, text: str) -> str:
+    async def _parse_meme_text(
+        self, event, parser: MemeParser, text: str = "", *, final: bool = True
+    ) -> str:
+        """Verify semantic newline candidates before releasing text to a caller.
+
+        Args:
+            event: Request bound to the destination pack.
+            parser: Parser for this message or continuous stream segment.
+            text: New text to parse.
+            final: Whether to flush the pending line and close the parser.
+
+        Returns:
+            Visible text with only verified newline escapes decoded.
+        """
+        pending = parser.pending_newline_ids(text, final=final)
+        if pending:
+            context = self._resolve_runtime_pack_context(event=event)
+            resolved = await asyncio.to_thread(
+                validate_selected_ids, event, pending, context
+            )
+            parser.verified_newline_ids.update(resolved)
+        visible = parser.feed(text)
+        return visible + parser.finish() if final else visible
+
+    async def _clean_outgoing_plain_text(self, event, text: str) -> str:
         context = self._resolve_runtime_pack_context(event=event)
         categories = runtime_category_mapping(context.get("category_mapping") or {})
-        cleaned = MemeParser.parse(
-            text or "",
+        parser = MemeParser(
             categories,
             semantic=self._semantic_mode_active(event),
             strip_references=True,
-        ).text
+        )
+        cleaned = await self._parse_meme_text(event, parser, text or "")
         edits = self._find_custom_cleanup_spans(cleaned)
         for start, end in reversed(edits):
             cleaned = cleaned[:start] + cleaned[end:]
@@ -882,12 +911,14 @@ class EventHandlerMixin:
                 components = []
                 for component in chunk.chain:
                     if isinstance(component, Plain):
-                        visible = parser.feed(component.text or "")
+                        visible = await self._parse_meme_text(
+                            event, parser, component.text or "", final=False
+                        )
                         if visible:
                             components.append(Plain(visible))
                     else:
                         # 非文本组件会结束连续的文本片段。
-                        visible = parser.finish()
+                        visible = await self._parse_meme_text(event, parser)
                         if visible:
                             components.append(Plain(visible))
                         components.append(component)
@@ -900,7 +931,9 @@ class EventHandlerMixin:
                     filtered = copy.copy(chunk)
                     filtered.chain = components
                     yield filtered
-            remaining = parser.finish() if parser is not None else ""
+            remaining = (
+                await self._parse_meme_text(event, parser) if parser is not None else ""
+            )
             if remaining:
                 final_chunk = (
                     copy.copy(last_text_chunk)
@@ -1148,9 +1181,8 @@ class EventHandlerMixin:
         parser = self._make_meme_parser(
             categories, semantic=semantic, final_cleanup=True, record_source_edits=True
         )
-        parser.feed(text)
-        parser.finish()
-        # 保留虚拟 LF 的编辑，使清理规则看到与解析结果一致的文本。
+        await self._parse_meme_text(event, parser, text)
+        # Apply edits to virtual separators before matching cleanup rules.
         text_parts = self._apply_outgoing_text_edits(text_parts, parser.source_edits)
         visible = "".join(text_parts)
         text_parts = self._apply_outgoing_text_edits(
@@ -2016,7 +2048,7 @@ class EventHandlerMixin:
             text: 用于检索与选择的完整回复。
         """
         parser = self._make_meme_parser((), semantic=True)
-        clean_text = parser.feed(text) + parser.finish()
+        clean_text = await self._parse_meme_text(event, parser, text)
         if event.get_extra("meme_manager_direct_send_attempted"):
             return await self._resp_semantic_impl(event, response, clean_text)
         visible_text = extract_visible_semantic_reply(clean_text)
@@ -2159,8 +2191,8 @@ class EventHandlerMixin:
         if not event.get_extra("meme_manager_outgoing_processing") and str(
             getattr(event, "unified_msg_origin", "")
         ) in (event.get_extra("meme_manager_tool_message_targets") or ()):
-            response.completion_text = self._clean_outgoing_plain_text(
-                event, text
+            response.completion_text = (
+                await self._clean_outgoing_plain_text(event, text)
             ).strip()
             event.set_extra("found_emotions", [])
             event.set_extra("meme_manager_semantic_selected_ids", [])
@@ -2252,7 +2284,7 @@ class EventHandlerMixin:
         logger.info(f"[meme_manager] 去重后的最终表情列表: {filtered_emotions}")
 
         if getattr(self, "filter_all_tags", False):
-            clean_text = self._clean_outgoing_plain_text(event, clean_text)
+            clean_text = await self._clean_outgoing_plain_text(event, clean_text)
         response.completion_text = clean_text.strip()
         if filtered_emotions and not response.completion_text:
             # 保留消息链，让 AstrBot 在空消息正文下仍进入装饰阶段；
@@ -2297,6 +2329,11 @@ class EventHandlerMixin:
             if referenced_ids
             else {}
         )
+        if resolved_images and r"\n" in text:
+            # Reuse the selection check, including aliases that resolve to the same image.
+            parser = self._make_meme_parser((), semantic=True)
+            parser.verified_newline_ids.update(resolved_images)
+            clean_text = parser.feed(text) + parser.finish()
         selected_entries = set()
         for value in referenced_ids:
             resolved = resolved_images.get(value)
@@ -2314,7 +2351,7 @@ class EventHandlerMixin:
         event.set_extra("meme_manager_semantic_selected_ids", selected_ids)
         event.set_extra("found_emotions", None)
         if getattr(self, "filter_all_tags", False):
-            clean_text = self._clean_outgoing_plain_text(event, clean_text)
+            clean_text = await self._clean_outgoing_plain_text(event, clean_text)
         response.completion_text = clean_text.strip()
         if selected_ids and not response.completion_text:
             if response.result_chain is None:
@@ -2355,7 +2392,9 @@ class EventHandlerMixin:
                     original_chain
                 ):
                     if isinstance(component, Plain):
-                        cleaned = self._clean_outgoing_plain_text(event, component.text)
+                        cleaned = await self._clean_outgoing_plain_text(
+                            event, component.text
+                        )
                         if cleaned.strip():
                             cleaned_components.append(Plain(cleaned.strip()))
                     else:

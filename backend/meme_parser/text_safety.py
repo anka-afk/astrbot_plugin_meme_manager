@@ -23,11 +23,12 @@ _UNC_PREFIX = r"(?:\\\\|//)[^\\/]+[\\/][^\\/]+"
 _WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}")
 _UNC_PATH_RE = re.compile(rf"^{_UNC_PREFIX}")
 _WINDOWS_PATH_WORD_RE = re.compile(
-    rf"(?:^|(?<=[:'()\[\]{{}},;!，。！？；：、]))"
+    rf"(?:^|(?<=[:='()\[\]{{}},;!，。！？；：、（【]))"
     rf"(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})"
 )
 _WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
-_QUOTED_PATH_BOUNDARY_RE = re.compile(r'["\r\n]')
+_PATH_QUOTES = {'"': '"', "“": "”", "‘": "’"}
+_QUOTED_PATH_BOUNDARY_RE = re.compile(r'["“”‘’\r\n]')
 _QUOTED_PATH_FORBIDDEN_RE = re.compile(r"[<>|?*\x00-\x1f]")
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
@@ -180,7 +181,15 @@ def is_escaped(text: str, position: int) -> bool:
 def _iter_quoted_windows_path_spans(
     text: str, markup_spans: list[tuple[int, int]]
 ) -> Iterator[tuple[int, int]]:
-    """按来源顺序定位由普通正文双引号界定的 Windows 路径。"""
+    """Find quoted Windows paths outside protected markup.
+
+    Args:
+        text: Source line to scan.
+        markup_spans: Ordered ranges occupied by markup.
+
+    Yields:
+        Path ranges excluding the surrounding quotes.
+    """
     start = None
     protected_index = 0
     for boundary in _QUOTED_PATH_BOUNDARY_RE.finditer(text):
@@ -190,14 +199,14 @@ def _iter_quoted_windows_path_spans(
             and markup_spans[protected_index][1] <= end
         ):
             protected_index += 1
-        if boundary[0] != '"' or (
+        if boundary[0] in "\r\n" or (
             protected_index < len(markup_spans)
             and markup_spans[protected_index][0] <= end
         ):
-            # 结构内的引号不能界定正文路径；它也不能是文件名的一部分。
+            # Ignore quotes inside protected markup.
             start = None
             continue
-        if start is not None:
+        if start is not None and boundary[0] == _PATH_QUOTES[text[start - 1]]:
             value = text[start:end]
             prefix_size = (
                 len(_WINDOWS_EXTENDED_PREFIX)
@@ -208,19 +217,32 @@ def _iter_quoted_windows_path_spans(
                 _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value)
             ) and not _QUOTED_PATH_FORBIDDEN_RE.search(value, prefix_size):
                 yield start, end
-        # 反斜杠可作为路径尾部的分隔符，但转义引号不能开启新路径。
-        start = None if is_escaped(text, end) else boundary.end()
+        # A trailing backslash can end a path, but an escaped quote cannot start one.
+        start = (
+            boundary.end()
+            if boundary[0] in _PATH_QUOTES and not is_escaped(text, end)
+            else None
+        )
 
 
 def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
-    """检查紧邻标记的前一个词是否以 Windows 盘符或 UNC 路径开头。"""
+    """Check for an unquoted Windows path before a marker.
+
+    Args:
+        text: Source line to scan.
+        lower: First position after the preceding link.
+        end: Start of the marker.
+
+    Returns:
+        Whether the preceding word contains a drive or UNC path.
+    """
     start = end
     while start > lower:
         previous = text[start - 1]
-        # 问号通常分隔普通文本，但也是 Windows 扩展命名空间前缀的一部分。
+        # Keep the question mark in an extended Windows path prefix.
         if (
             previous.isspace()
-            or previous in '`"<>|*'
+            or previous in '`"“”‘’<>|*'
             or (
                 previous == "?"
                 and not (
@@ -232,7 +254,7 @@ def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
         ):
             break
         start -= 1
-    # 括号和全角标点可引出路径，也可合法出现在同一文件名内。
+    # Punctuation can introduce a path or occur inside a filename.
     return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))
 
 

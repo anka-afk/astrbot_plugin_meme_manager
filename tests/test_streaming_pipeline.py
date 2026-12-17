@@ -34,9 +34,8 @@ from astrbot.core.star.star_handler import EventType
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("semantic", [False, True])
-@pytest.mark.parametrize("escape", ["", r"\n", r"\r\n"])
 async def test_plugin_stream_delivers_without_final_decoration(
-    reply_context, monkeypatch, semantic, escape
+    reply_context, monkeypatch, semantic
 ):
     sender, _, _, root = reply_context
     sender.trigger_scope = "chat_and_plugin_llm"
@@ -92,7 +91,11 @@ async def test_plugin_stream_delivers_without_final_decoration(
         astrbot_config=config, plugin_manager=SimpleNamespace(context=context)
     )
     tag = f"&&{selected_id if semantic else 'happy'}&&"
-    chunks = ["Hello", *escape, tag, "world"] if escape else ["Hello ", tag]
+    chunks = ["Hello", "\\", "n", tag, "world"]
+    expected = "Hello\nworld"
+    if semantic:
+        chunks.extend([r"\r\n&&meme:dead", "beefdead&&end"])
+        expected += r"\r\nend"
     text = "".join(chunks)
     response = LLMResponse(role="assistant", completion_text=text)
     request = ProviderRequest(prompt="hello")
@@ -232,9 +235,8 @@ async def test_plugin_stream_delivers_without_final_decoration(
     original_send.assert_not_awaited()
     assert not event.get_extra("found_emotions")
     assert not event.get_extra("meme_manager_semantic_selected_ids")
-    assert "".join(output) == ("Hello\nworld" if escape else "Hello ")
-    if escape:
-        assert response.completion_text == "Hello\nworld"
+    assert "".join(output) == expected
+    assert response.completion_text == expected
 
 
 @pytest.mark.asyncio

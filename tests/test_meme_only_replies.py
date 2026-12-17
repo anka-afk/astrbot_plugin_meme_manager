@@ -388,37 +388,17 @@ async def test_nonstream_reply_cleans_known_and_unknown_tags(reply_context):
     sender, event, state, _ = reply_context
     sender.emotions_probability = 100
     response = LLMResponse(
-        role="assistant", completion_text="哈喽！\n&&greeting&&\n&&happy&&"
+        role="assistant", completion_text="哈喽！\n&&greeting&&\n接着\\n&&happy&&说"
     )
     await sender._resp_impl(event, response)
-    assert response.completion_text == "哈喽！"
+    assert response.completion_text == "哈喽！\n\n接着\n说"
     state["result"] = MessageEventResult(
         chain=[Plain(response.completion_text)],
         result_content_type=ResultContentType.LLM_RESULT,
     )
     await sender._on_decorating_result_impl(event)
-    assert [c.text for c in state["result"].chain if isinstance(c, Plain)] == ["哈喽！"]
-    await sender._after_message_sent_impl(event)
-    sender._send_meme_image.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("escape", [r"\n", r"\r\n"])
-async def test_nonstream_reply_normalizes_newline_before_meme(reply_context, escape):
-    sender, event, state, _ = reply_context
-    sender.emotions_probability = 100
-    response = LLMResponse(
-        role="assistant", completion_text=f"前文{escape}&&happy&&后文"
-    )
-    await sender._resp_impl(event, response)
-    assert response.completion_text == "前文\n后文"
-    state["result"] = MessageEventResult(
-        chain=[Plain(response.completion_text)],
-        result_content_type=ResultContentType.LLM_RESULT,
-    )
-    await sender._on_decorating_result_impl(event)
-    assert [part.text for part in state["result"].chain if isinstance(part, Plain)] == [
-        "前文\n后文"
+    assert [c.text for c in state["result"].chain if isinstance(c, Plain)] == [
+        "哈喽！\n\n接着\n说"
     ]
     await sender._after_message_sent_impl(event)
     sender._send_meme_image.assert_awaited_once()

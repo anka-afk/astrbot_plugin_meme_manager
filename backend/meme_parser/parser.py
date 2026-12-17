@@ -36,6 +36,7 @@ class MemeParser:
     """
 
     MAX_LINE = 16384
+    _semantic_id = re.compile(r"meme:[0-9a-f]{12,64}", re.IGNORECASE)
     _markers = re.compile(
         r"&[ \t]*&(?P<strict>[^&\r\n]{1,256})&[ \t]*&"
         r"|\[(?P<bracket>[^\[\]\r\n]{1,256})\]"
@@ -63,6 +64,8 @@ class MemeParser:
         self.repeated = repeated
         self.remove_invalid = remove_invalid
         self.semantic = semantic
+        # Syntax alone cannot establish that an image exists in the target pack.
+        self.verified_newline_ids: set[str] = set()
         self.strip_references = strip_references
         self.filter_all = filter_all
         self.tokens: list[MemeToken] = []
@@ -101,6 +104,29 @@ class MemeParser:
     def selections(self) -> list[str]:
         """按来源顺序返回已校验且去重的选择结果。"""
         return list(dict.fromkeys(token.value for token in self.tokens if token.valid))
+
+    def pending_newline_ids(self, text: str, *, final: bool) -> set[str]:
+        """Find semantic IDs to verify before emitting completed lines.
+
+        Args:
+            text: Incoming text, excluding previously buffered fragments.
+            final: Whether the last line will also be flushed.
+
+        Returns:
+            Unverified semantic IDs immediately following a literal newline escape.
+        """
+        if not self.semantic or self._passthrough or (not final and "\n" not in text):
+            return set()
+        pending = self._line + (text if final else text[: text.rfind("\n") + 1])
+        if r"\n" not in pending:
+            return set()
+        return {
+            match["strict"].strip().lower()
+            for match in self._markers.finditer(pending)
+            if match.lastgroup == "strict"
+            and self._escaped_line_break_start(pending, match.start(), 0) is not None
+            and self._semantic_id.fullmatch(match["strict"].strip())
+        } - self.verified_newline_ids
 
     def feed(self, text: str) -> str:
         """消费一个文本增量，并返回当前可以安全发送的文本。
@@ -262,7 +288,16 @@ class MemeParser:
 
     @staticmethod
     def _escaped_line_break_start(line: str, end: int, lower: int) -> int | None:
-        """在标记前检查固定长度的未转义换行。"""
+        """Locate a literal line break immediately before a marker.
+
+        Args:
+            line: Source line containing the marker.
+            end: Start of the marker.
+            lower: First editable character.
+
+        Returns:
+            Start of the escape sequence, or None if it must be preserved.
+        """
         for escape in (r"\r\n", r"\n"):
             start = end - len(escape)
             if (
@@ -380,9 +415,7 @@ class MemeParser:
             if kind == "bare" and not self.semantic:
                 continue
             if kind in {"strict", "bare"}:
-                semantic_id = re.fullmatch(
-                    r"meme:[0-9a-f]{12,64}", value, re.IGNORECASE
-                )
+                semantic_id = self._semantic_id.fullmatch(value)
                 valid = bool(semantic_id) if self.semantic else value in self.categories
                 if semantic_id:
                     value = value.lower()
@@ -401,8 +434,12 @@ class MemeParser:
             if consume:
                 start, end = match.span()
                 replacement = ""
-                if kind == "strict" and valid:
-                    # 只处理已识别表情前的转义换行，保留标记的原文位置。
+                if (
+                    kind == "strict"
+                    and valid
+                    and (not self.semantic or value in self.verified_newline_ids)
+                ):
+                    # Extend the edit without changing the marker's source offsets.
                     unprotected_start = (
                         protected[protected_index - 1][1] if protected_index else 0
                     )
@@ -410,10 +447,10 @@ class MemeParser:
                         line, start, max(self._emitted, unprotected_start)
                     )
                     if newline_start is not None:
-                        # 不从已闭合链接的目标地址推断后续文本中的路径。
+                        # A closed link cannot supply a path prefix for later text.
                         boundary = bisect_right(link_ends, newline_start)
                         path_lower = link_ends[boundary - 1] if boundary else 0
-                        # 按顺序检查带空格的引号路径，不为每个标记重扫本行。
+                        # Scan quoted paths only once per line.
                         if quoted_paths is None:
                             quoted_paths = _iter_quoted_windows_path_spans(
                                 line, markup_spans
