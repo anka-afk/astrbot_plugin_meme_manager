@@ -2,23 +2,7 @@
 
 import re
 
-from .text_safety import _protected_reference_spans
-
-
-def is_escaped(text: str, position: int) -> bool:
-    """检查来源文本指定位置的 Markdown 转义奇偶性。
-
-    Args:
-        text: 原始来源文本。
-        position: 可能的分隔符位置。
-
-    Returns:
-        分隔符前是否有奇数个反斜杠。
-    """
-    cursor = position
-    while cursor and text[cursor - 1] == "\\":
-        cursor -= 1
-    return (position - cursor) % 2 == 1
+from .text_safety import _protected_reference_spans, is_escaped
 
 
 class ContextScanner:
@@ -46,7 +30,7 @@ class ContextScanner:
 
     def scan(
         self, line: str, *, literal_ticks: set[int] | None = None
-    ) -> list[tuple[int, int]]:
+    ) -> tuple[list[tuple[int, int]], list[int], list[tuple[int, int]]]:
         """定位受保护区间，为下一行保留未完成的上下文。
 
         Args:
@@ -55,11 +39,10 @@ class ContextScanner:
                 以本行内的字符偏移表示。
 
         Returns:
-            有序且不重叠的受保护字符区间。
+            有序且不重叠的受保护区间、已闭合的链接结束位置，以及不含
+            路径词法推测的有序结构保护区间。
         """
-        spans = _protected_reference_spans(
-            line, protect_inline_code=False, protect_code_blocks=False
-        )
+        markup_spans = []
         fence = self._fence.match(line.rstrip("\r\n"))
         if self.fence:
             if (
@@ -69,13 +52,14 @@ class ContextScanner:
                 and not fence[2].strip()
             ):
                 self.fence = None
-            return [(0, len(line))]
+            return [(0, len(line))], [], [(0, len(line))]
         if not self.active and fence and not (fence[1][0] == "`" and "`" in fence[2]):
             self.fence = (fence[1][0], len(fence[1]))
-            return [(0, len(line))]
+            return [(0, len(line))], [], [(0, len(line))]
         if not self.active and re.match(r"^(?: {4}| {0,3}\t)", line):
-            return [(0, len(line))]
+            return [(0, len(line))], [], [(0, len(line))]
 
+        link_ends = []
         start = 0 if self.active else None
         cursor = 0
         plain_label_end = 0
@@ -86,7 +70,7 @@ class ContextScanner:
                     break
                 cursor = end + 3
                 self.comment = False
-                spans.append((start or 0, cursor))
+                markup_spans.append((start or 0, cursor))
                 start = None
                 continue
             if self.ticks:
@@ -96,7 +80,7 @@ class ContextScanner:
                 cursor = match.end()
                 if len(match[0]) == self.ticks:
                     self.ticks = 0
-                    spans.append((start or 0, cursor))
+                    markup_spans.append((start or 0, cursor))
                     start = None
                 continue
             if self.reasoning:
@@ -108,12 +92,12 @@ class ContextScanner:
                 if not match[0].startswith("</"):
                     if len(self.reasoning) >= self.MAX_DEPTH:
                         self.overflow = True
-                        return [(0, len(line))]
+                        return [(0, len(line))], [], [(0, len(line))]
                     self.reasoning.append(name)
                 elif name == self.reasoning[-1]:
                     self.reasoning.pop()
                     if not self.reasoning:
-                        spans.append((start or 0, cursor))
+                        markup_spans.append((start or 0, cursor))
                         start = None
                 continue
             if self.link:
@@ -135,7 +119,8 @@ class ContextScanner:
                         cursor += 1
                     else:
                         self.link = None
-                        spans.append((start or 0, cursor))
+                        markup_spans.append((start or 0, cursor))
+                        link_ends.append(cursor)
                         start = None
                 continue
             if line[cursor] == "\\" and cursor + 1 < len(line):
@@ -182,10 +167,10 @@ class ContextScanner:
                     cursor = end + 1
                     continue
                 if end < len(line) and line[end] == ":" and not line[:cursor].strip():
-                    spans.append((cursor, len(line)))
+                    markup_spans.append((cursor, len(line)))
                     break
                 if "[" in line[cursor + 1 : end - 1]:
-                    spans.append((cursor, end))
+                    markup_spans.append((cursor, end))
                 if "`" in line[cursor + 1 : end - 1]:
                     # 代码可能在链接标签内开始，并在括号外闭合。
                     # 遍历标签内容时，跳过对嵌套括号的重复扫描。
@@ -196,11 +181,14 @@ class ContextScanner:
                 continue
             cursor += 1
         if start is not None:
-            spans.append((start, len(line)))
+            markup_spans.append((start, len(line)))
+        references = _protected_reference_spans(
+            line, protect_inline_code=False, protect_code_blocks=False
+        )
         merged = []
-        for begin, end in sorted(spans):
+        for begin, end in sorted(markup_spans + references):
             if merged and begin <= merged[-1][1]:
                 merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
             else:
                 merged.append((begin, end))
-        return merged
+        return merged, link_ends, markup_spans

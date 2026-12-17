@@ -2,9 +2,15 @@
 
 import copy
 import re
+from bisect import bisect_right
 
-from .context import ContextScanner, is_escaped
-from .text_safety import strip_internal_image_ref_lines
+from .context import ContextScanner
+from .text_safety import (
+    _has_windows_path_suffix,
+    _iter_quoted_windows_path_spans,
+    is_escaped,
+    strip_internal_image_ref_lines,
+)
 from .types import MemeToken, ParseResult
 
 
@@ -20,6 +26,7 @@ class MemeParser:
         semantic: 接受语义 ID 而不是分类键。
         strip_references: 移除独立的内部图片引用。
         filter_all: 最后清除所有标记形式，不改变已选结果。
+        record_source_edits: 保留标记编辑的原文区间及替换文本，不含最终兜底清理。
 
     Notes:
         尚未确认的行内代码会缓冲到闭合或回复结束。
@@ -29,6 +36,7 @@ class MemeParser:
     """
 
     MAX_LINE = 16384
+    _semantic_id = re.compile(r"meme:[0-9a-f]{12,64}", re.IGNORECASE)
     _markers = re.compile(
         r"&[ \t]*&(?P<strict>[^&\r\n]{1,256})&[ \t]*&"
         r"|\[(?P<bracket>[^\[\]\r\n]{1,256})\]"
@@ -48,6 +56,7 @@ class MemeParser:
         semantic=False,
         strip_references=False,
         filter_all=False,
+        record_source_edits=False,
     ):
         self.categories = frozenset(categories)
         self.alternative = alternative
@@ -55,9 +64,13 @@ class MemeParser:
         self.repeated = repeated
         self.remove_invalid = remove_invalid
         self.semantic = semantic
+        # Syntax alone cannot establish that an image exists in the target pack.
+        self.verified_newline_ids: set[str] = set()
         self.strip_references = strip_references
         self.filter_all = filter_all
         self.tokens: list[MemeToken] = []
+        self.source_edits: list[tuple[int, int, str]] = []
+        self._record_source_edits = record_source_edits
         self._line = ""
         self._emitted = 0
         self._offset = 0
@@ -91,6 +104,29 @@ class MemeParser:
     def selections(self) -> list[str]:
         """按来源顺序返回已校验且去重的选择结果。"""
         return list(dict.fromkeys(token.value for token in self.tokens if token.valid))
+
+    def pending_newline_ids(self, text: str, *, final: bool) -> set[str]:
+        """Find semantic IDs to verify before emitting completed lines.
+
+        Args:
+            text: Incoming text, excluding previously buffered fragments.
+            final: Whether the last line will also be flushed.
+
+        Returns:
+            Unverified semantic IDs immediately following a literal newline escape.
+        """
+        if not self.semantic or self._passthrough or (not final and "\n" not in text):
+            return set()
+        pending = self._line + (text if final else text[: text.rfind("\n") + 1])
+        if r"\n" not in pending:
+            return set()
+        return {
+            match["strict"].strip().lower()
+            for match in self._markers.finditer(pending)
+            if match.lastgroup == "strict"
+            and self._escaped_line_break_start(pending, match.start(), 0) is not None
+            and self._semantic_id.fullmatch(match["strict"].strip())
+        } - self.verified_newline_ids
 
     def feed(self, text: str) -> str:
         """消费一个文本增量，并返回当前可以安全发送的文本。
@@ -250,6 +286,28 @@ class MemeParser:
         self._line, self._emitted = trailing_line, trailing_emitted
         return "".join(output)
 
+    @staticmethod
+    def _escaped_line_break_start(line: str, end: int, lower: int) -> int | None:
+        """Locate a literal line break immediately before a marker.
+
+        Args:
+            line: Source line containing the marker.
+            end: Start of the marker.
+            lower: First editable character.
+
+        Returns:
+            Start of the escape sequence, or None if it must be preserved.
+        """
+        for escape in (r"\r\n", r"\n"):
+            start = end - len(escape)
+            if (
+                start >= lower
+                and line.startswith(escape, start, end)
+                and not is_escaped(line, start)
+            ):
+                return start
+        return None
+
     def _consume_line(self, *, literal_ticks: set[int] | None = None) -> str:
         """解析一行有长度限制的文本，并更新跨行保护状态。
 
@@ -286,7 +344,9 @@ class MemeParser:
             else None
         )
         continued_context = self._context.active
-        protected = self._context.scan(line, literal_ticks=literal_ticks)
+        protected, link_ends, markup_spans = self._context.scan(
+            line, literal_ticks=literal_ticks
+        )
         if (
             literal_ticks is None
             and not self._inline_limit
@@ -317,11 +377,15 @@ class MemeParser:
                     self._offset, self._offset + len(line), line, "reference", "", False
                 )
             )
+            if self._record_source_edits:
+                self.source_edits.append((self._offset, self._offset + len(line), ""))
             self._offset += len(line)
             self._line = ""
             self._emitted = 0
             return flushed_prefix
         protected_index = 0
+        quoted_paths = None
+        quoted_path = (0, 0)
         for match in self._markers.finditer(line):
             while (
                 protected_index < len(protected)
@@ -351,7 +415,7 @@ class MemeParser:
             if kind == "bare" and not self.semantic:
                 continue
             if kind in {"strict", "bare"}:
-                semantic_id = re.fullmatch(r"meme:[0-9a-f]{12,64}", value, re.I)
+                semantic_id = self._semantic_id.fullmatch(value)
                 valid = bool(semantic_id) if self.semantic else value in self.categories
                 if semantic_id:
                     value = value.lower()
@@ -368,7 +432,41 @@ class MemeParser:
             else:
                 continue
             if consume:
-                edits.append((match.start(), match.end()))
+                start, end = match.span()
+                replacement = ""
+                if (
+                    kind == "strict"
+                    and valid
+                    and (not self.semantic or value in self.verified_newline_ids)
+                ):
+                    # Extend the edit without changing the marker's source offsets.
+                    unprotected_start = (
+                        protected[protected_index - 1][1] if protected_index else 0
+                    )
+                    newline_start = self._escaped_line_break_start(
+                        line, start, max(self._emitted, unprotected_start)
+                    )
+                    if newline_start is not None:
+                        # A closed link cannot supply a path prefix for later text.
+                        boundary = bisect_right(link_ends, newline_start)
+                        path_lower = link_ends[boundary - 1] if boundary else 0
+                        # Scan quoted paths only once per line.
+                        if quoted_paths is None:
+                            quoted_paths = _iter_quoted_windows_path_spans(
+                                line, markup_spans
+                            )
+                        while quoted_path[1] < start:
+                            quoted_path = next(quoted_paths, (len(line), len(line)))
+                        in_quoted_path = (
+                            path_lower <= quoted_path[0] <= newline_start
+                            and start < quoted_path[1]
+                        )
+                        if not in_quoted_path and not _has_windows_path_suffix(
+                            line, path_lower, start
+                        ):
+                            start = newline_start
+                            replacement = "\n"
+                edits.append((start, end, replacement))
                 self.tokens.append(
                     MemeToken(
                         self._offset + match.start(),
@@ -389,7 +487,7 @@ class MemeParser:
             if match:
                 start, end = match.span(1)
                 raw = match[1]
-                edits.append((start, end))
+                edits.append((start, end, ""))
                 self.tokens.append(
                     MemeToken(
                         self._offset + start,
@@ -425,7 +523,7 @@ class MemeParser:
             if value and not line.startswith(("    ", "\t")):
                 start = len(line) - len(line.lstrip())
                 end = start + len(word)
-                edits.append((start, end))
+                edits.append((start, end, ""))
                 self.tokens.append(
                     MemeToken(
                         self._offset + start,
@@ -440,8 +538,12 @@ class MemeParser:
         prefix = line[: self._emitted]
         parts = []
         previous = self._emitted
-        for start, end in edits:
-            parts.append(line[previous:start])
+        for start, end, replacement in edits:
+            if self._record_source_edits:
+                self.source_edits.append(
+                    (self._offset + start, self._offset + end, replacement)
+                )
+            parts.extend((line[previous:start], replacement))
             previous = end
         parts.append(line[previous:])
         self._offset += len(line)

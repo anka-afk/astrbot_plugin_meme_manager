@@ -31,6 +31,18 @@ def test_final_filter_does_not_leak_after_line_limit():
     ("text", "visible", "selected"),
     [
         ("好的 &&happy&&！", "好的 ！", ["happy"]),
+        (r"前文\n&&happy&&中段\r\n&&sad&&后文", "前文\n中段\n后文", ["happy", "sad"]),
+        ("前文\n&&happy&&后文", "前文\n后文", ["happy"]),
+        (r"\\n&&happy&&", r"\\n", ["happy"]),
+        (r"前文\\\n&&happy&&", "前文\\\\\n", ["happy"]),
+        (r"前文\n&&unknown&&", r"前文\n&&unknown&&", []),
+        (r"前文\n [happy]\n&&happy&&", "前文\\n \n", ["happy"]),
+        (r"前文\n &&happy&& 后文", r"前文\n  后文", ["happy"]),
+        (r"`\n&&happy&&`\n&&sad&&", "`\\n&&happy&&`\n", ["sad"]),
+        (r"[文档](C:\docs)\n&&happy&&", "[文档](C:\\docs)\n", ["happy"]),
+        (r'"C:\Program Files\n&&happy&&"', r'"C:\Program Files\n"', ["happy"]),
+        (r"“C:\Program Files\n&&happy&&”", r"“C:\Program Files\n”", ["happy"]),
+        (r"“C:\work”\n&&happy&&", "“C:\\work”\n", ["happy"]),
         ("[sad] &&happy&& (sad)", "  ", ["sad", "happy"]),
         ("&&happy&&&&sad&&", "", ["happy", "sad"]),
         ("&&自定义&&", "", ["自定义"]),
@@ -101,6 +113,21 @@ def test_batch_and_every_chunk_boundary_are_equivalent(text, visible, selected):
         assert parser.finish() == ""
         for token in parser.tokens:
             assert text[token.start : token.end] == token.raw
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"DIR=C:\work\n",
+        r"目录（C:\work\n",
+        r"路径：“\\server\share\r\n",
+        r"路径：C:\work\报表，终稿\n",
+        r"\\?\UNC\server\share\r\n",
+        r"C:\work\report[final[1]]\n",
+    ],
+)
+def test_windows_path_before_marker(path):
+    assert MemeParser.parse(path + "&&happy&&", {"happy"}).text == path
 
 
 def test_invalid_inline_strict_marker_is_not_consumed():

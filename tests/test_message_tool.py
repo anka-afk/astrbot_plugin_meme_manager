@@ -130,6 +130,34 @@ async def test_builtin_category_send_preserves_media_and_deduplicates_final(
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
 
 
+@pytest.mark.parametrize("filter_all", [False, True])
+async def test_tool_applies_custom_cleanup_after_newline_edits(
+    reply_context, filter_all
+):
+    sender, event, state, _ = reply_context
+    tool, context, sent = wire(sender, event, state)
+    sender.filter_all_tags = filter_all
+    sender.content_cleanup_rule = r"\\n|REMOVE(?=\n)|DROP\nREMOVE"
+    result = await tool.call(
+        context,
+        messages=[
+            {
+                "type": "plain",
+                "text": "前文REMOVE\\n&&happy&&后文DROP\n[image ref 1] file:///tmp/test.png",
+            },
+            {"type": "mention_user", "mention_user_id": "42"},
+            {"type": "plain", "text": r"REMOVE下段\r\n&&sad&&末尾"},
+        ],
+    )
+    assert result.startswith("Message sent")
+    assert [type(part) for part in sent[0][1].chain] == [Plain, At, Plain]
+    assert [part.text for part in sent[0][1].chain if isinstance(part, Plain)] == [
+        "前文\n后文",
+        "下段\n末尾",
+    ]
+    assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"
+
+
 @pytest.mark.parametrize("probability", [0, 100])
 async def test_marker_only_never_sends_blank_or_claims_skipped_delivery(
     reply_context, probability
@@ -367,8 +395,9 @@ async def test_cross_session_semantic_id_must_belong_to_destination(
     await tool.call(
         context,
         session=REMOTE,
-        messages=[{"type": "plain", "text": f"Hi &&{candidate['id']}&&"}],
+        messages=[{"type": "plain", "text": rf"Hi\n&&{candidate['id']}&&end"}],
     )
+    assert sent[0][1].get_plain_text() == ("Hi\nend" if allowed else r"Hi\nend")
     images = [c for _, chain in sent for c in chain.chain if isinstance(c, Image)]
     assert len(images) == int(allowed)
     assert state["meme_manager_runtime_pack_ids"] == before
@@ -517,8 +546,8 @@ async def test_public_compatibility_send_reuses_selection_and_cleanup(reply_cont
 
     sender._convert_to_gif = convert
     event.send = AsyncMock()
-    result = await sender.compat_send_message(event, "Hello &&happy&&")
+    result = await sender.compat_send_message(event, r"Hello\r\n&&happy&&world")
     assert result["sent_images_count"] == 1
-    assert event.send.await_args.args[0].get_plain_text() == "Hello"
+    assert event.send.await_args.args[0].get_plain_text() == "Hello\nworld"
     assert not temporary.exists()
     assert sender._delivery_history.recent(ORIGIN)[0]["category"] == "happy"

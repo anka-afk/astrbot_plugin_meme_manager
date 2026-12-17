@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from urllib.parse import unquote, urlsplit
 
 _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
@@ -17,8 +18,18 @@ _DATA_IMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _BASE64_IMAGE_RE = re.compile(r"^base64://[a-z0-9+/=_-]+$", re.IGNORECASE)
-_WINDOWS_ABSOLUTE_PATH_RE = re.compile(r"^[a-z]:[\\/]", re.IGNORECASE)
-_UNC_PATH_RE = re.compile(r"^(?:\\\\|//)[^\\/]+[\\/][^\\/]+")
+_WINDOWS_DRIVE_PREFIX = r"[A-Za-z]:[\\/]"
+_UNC_PREFIX = r"(?:\\\\|//)[^\\/]+[\\/][^\\/]+"
+_WINDOWS_ABSOLUTE_PATH_RE = re.compile(rf"^{_WINDOWS_DRIVE_PREFIX}")
+_UNC_PATH_RE = re.compile(rf"^{_UNC_PREFIX}")
+_WINDOWS_PATH_WORD_RE = re.compile(
+    rf"(?:^|(?<=[:='()\[\]{{}},;!，。！？；：、（【]))"
+    rf"(?:{_WINDOWS_DRIVE_PREFIX}|{_UNC_PREFIX})"
+)
+_WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
+_PATH_QUOTES = {'"': '"', "“": "”", "‘": "’"}
+_QUOTED_PATH_BOUNDARY_RE = re.compile(r'["“”‘’\r\n]')
+_QUOTED_PATH_FORBIDDEN_RE = re.compile(r"[<>|?*\x00-\x1f]")
 _UNIX_PREFIX_PATH_RE = re.compile(r"^(?:/(?!/)|\.\.?/|~/)[^\s&`\"'<>]+$")
 _FILE_EXT_PATH_RE = re.compile(r"\.[a-z0-9]{1,8}$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\([^)\r\n]*\)")
@@ -149,6 +160,102 @@ def strip_internal_image_ref_lines(text: str) -> str:
         kept_lines.append(line)
 
     return "".join(kept_lines)
+
+
+def is_escaped(text: str, position: int) -> bool:
+    """检查来源文本指定位置的 Markdown 转义奇偶性。
+
+    Args:
+        text: 原始来源文本。
+        position: 可能的分隔符位置。
+
+    Returns:
+        分隔符前是否有奇数个反斜杠。
+    """
+    cursor = position
+    while cursor and text[cursor - 1] == "\\":
+        cursor -= 1
+    return (position - cursor) % 2 == 1
+
+
+def _iter_quoted_windows_path_spans(
+    text: str, markup_spans: list[tuple[int, int]]
+) -> Iterator[tuple[int, int]]:
+    """Find quoted Windows paths outside protected markup.
+
+    Args:
+        text: Source line to scan.
+        markup_spans: Ordered ranges occupied by markup.
+
+    Yields:
+        Path ranges excluding the surrounding quotes.
+    """
+    start = None
+    protected_index = 0
+    for boundary in _QUOTED_PATH_BOUNDARY_RE.finditer(text):
+        end = boundary.start()
+        while (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][1] <= end
+        ):
+            protected_index += 1
+        if boundary[0] in "\r\n" or (
+            protected_index < len(markup_spans)
+            and markup_spans[protected_index][0] <= end
+        ):
+            # Ignore quotes inside protected markup.
+            start = None
+            continue
+        if start is not None and boundary[0] == _PATH_QUOTES[text[start - 1]]:
+            value = text[start:end]
+            prefix_size = (
+                len(_WINDOWS_EXTENDED_PREFIX)
+                if value.startswith(_WINDOWS_EXTENDED_PREFIX)
+                else 0
+            )
+            if (
+                _WINDOWS_ABSOLUTE_PATH_RE.match(value) or _UNC_PATH_RE.match(value)
+            ) and not _QUOTED_PATH_FORBIDDEN_RE.search(value, prefix_size):
+                yield start, end
+        # A trailing backslash can end a path, but an escaped quote cannot start one.
+        start = (
+            boundary.end()
+            if boundary[0] in _PATH_QUOTES and not is_escaped(text, end)
+            else None
+        )
+
+
+def _has_windows_path_suffix(text: str, lower: int, end: int) -> bool:
+    """Check for an unquoted Windows path before a marker.
+
+    Args:
+        text: Source line to scan.
+        lower: First position after the preceding link.
+        end: Start of the marker.
+
+    Returns:
+        Whether the preceding word contains a drive or UNC path.
+    """
+    start = end
+    while start > lower:
+        previous = text[start - 1]
+        # Keep the question mark in an extended Windows path prefix.
+        if (
+            previous.isspace()
+            or previous in '`"“”‘’<>|*'
+            or (
+                previous == "?"
+                and not (
+                    start - 3 >= lower
+                    and text.startswith(_WINDOWS_EXTENDED_PREFIX, start - 3, end)
+                )
+            )
+            or (start - 2 >= lower and text.startswith("&&", start - 2, start))
+        ):
+            break
+        start -= 1
+    # Punctuation can introduce a path or occur inside a filename.
+    return bool(_WINDOWS_PATH_WORD_RE.search(text[start:end]))
 
 
 def _looks_like_path_token(cleaned: str) -> bool:
