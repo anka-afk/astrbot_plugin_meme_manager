@@ -29,6 +29,7 @@ from ..backend.packs.images import (
     batch_copy_emojis,
     batch_delete_emojis,
     batch_move_emojis,
+    category_snapshots,
     clear_all_emojis,
     clear_category_emojis,
     delete_emoji_from_category,
@@ -929,6 +930,7 @@ class WebAPIMixin:
         Args:
             pack_id: 目标表情包 ID；为空时使用运行时默认表情包。
         """
+        category_snapshots.cache_clear()
         if pack_id:
             try:
                 pack_dir = Path(resolve_pack_paths(pack_id)["pack_dir"]).resolve()
@@ -944,6 +946,7 @@ class WebAPIMixin:
             logger.error("图片变更后刷新语义元数据失败: %s", exc, exc_info=True)
 
     async def _run_img_host_local_cleanup(self, active: dict) -> None:
+        category_snapshots.cache_clear()
         pack_id = str(active.get("pack_id") or "").strip()
         manager = getattr(self, "semantic_task_manager", None)
         try:
@@ -1007,6 +1010,7 @@ class WebAPIMixin:
                 self._img_host_cleanup_task = cleanup_task
                 return
         active["finishing"] = True
+        category_snapshots.cache_clear()
         try:
             if manager is not None and pack_id:
                 if needs_invalidation and pack_dir is not None:
@@ -1495,6 +1499,9 @@ class WebAPIMixin:
                 except Exception:
                     pass
                 raise
+            finally:
+                if not data.get("preview", True):
+                    category_snapshots.cache_clear()
             if (
                 result.get("moved")
                 and self._resolve_runtime_pack_context().get("pack_id") in pack_ids

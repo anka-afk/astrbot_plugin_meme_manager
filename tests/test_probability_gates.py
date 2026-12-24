@@ -39,7 +39,7 @@ def tool_reply(reply_context, monkeypatch):
     sender._resolve_runtime_pack_context = lambda **kwargs: {
         "pack_ids": ["fixture"],
         "pack_dir": root,
-        "pack_dirs": {"fixture": root},
+        "memes_dir": root,
         "category_mapping": sender.category_mapping,
     }
     state["meme_manager_runtime_pack_ids"] = ["fixture"]
@@ -424,10 +424,6 @@ async def test_auxiliary_selection_is_independent_of_zero_send_probability(
     )
     sender._build_emotion_llm_injection_suffix = lambda event: ""
     sender._build_emotion_semantic_query = AsyncMock(return_value="joy")
-    category_root = sender._get_runtime_memes_dir_for_event(event)
-    sender._get_category_meme_files = lambda ev, category: list(
-        (category_root / category).glob("*.png")
-    )
     if semantic:
         state.update(
             meme_manager_semantic_active=True,

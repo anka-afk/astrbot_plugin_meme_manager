@@ -13,8 +13,9 @@ def make_sender(config=None):
     return sender
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("has_image", [False, True])
-def test_request_prompt_only_advertises_available_images(tmp_path, has_image):
+async def test_request_prompt_only_advertises_available_images(tmp_path, has_image):
     sender = make_sender()
     sender.emotion_llm_enabled = False
     sender._semantic_pack_ready = lambda **kwargs: False
@@ -34,7 +35,7 @@ def test_request_prompt_only_advertises_available_images(tmp_path, has_image):
     req = SimpleNamespace(
         system_prompt="Persona" + sender._wrap_meme_prompt("obsolete categories")
     )
-    sender._apply_request_prompt(req)
+    await sender._apply_request_prompt(req)
     assert "obsolete categories" not in req.system_prompt
     assert "sad" not in req.system_prompt
     if has_image:
@@ -65,11 +66,8 @@ def test_main_image_host_type_ignores_old_selection():
     assert make_sender({"storage": {"provider": "WebDAV"}})._get_image_host_type() == (
         "webdav"
     )
-    assert (
-        make_sender({"image_host": "stardots"})._get_image_host_type()
-        == "cloudflare_r2"
-    )
-    assert make_sender({})._get_image_host_type() == "cloudflare_r2"
+    assert make_sender({"image_host": "stardots"})._get_image_host_type() == "local"
+    assert make_sender({})._get_image_host_type() == "local"
 
 
 def test_main_image_sync_init_failure_degrades_gracefully(tmp_path, monkeypatch):
@@ -347,8 +345,10 @@ async def test_webchat_pack_rules_use_effective_persona(
         conversation=SimpleNamespace(persona_id=conversation_persona), session_id="test"
     )
     selected = []
-    sender._apply_request_prompt = lambda req, event: selected.append(
-        sender._resolve_runtime_pack_context(event=event, req=req)["pack_id"]
+    sender._apply_request_prompt = AsyncMock(
+        side_effect=lambda req, event: selected.append(
+            sender._resolve_runtime_pack_context(event=event, req=req)["pack_id"]
+        )
     )
     await sender._inject_meme_prompt_impl(event, request)
     assert selected == [expected_pack]

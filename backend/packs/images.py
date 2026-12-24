@@ -4,7 +4,10 @@ import io
 import os
 import shutil
 import tempfile
+import time
 import uuid
+from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image as PILImage
@@ -22,6 +25,70 @@ CHAT_UPLOAD_EXTENSIONS = {
     "GIF": ".gif",
     "WEBP": ".webp",
 }
+
+
+@dataclass
+class _CategorySnapshot:
+    root: Path
+    categories: frozenset[str]
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    mtime_ns: int = field(default=0, init=False)
+    expires_at: float = field(default=0, init=False)
+    available: frozenset[str] = field(default_factory=frozenset, init=False)
+
+    def scan(self) -> frozenset[str]:
+        """Find nonempty categories on a worker without retaining image paths."""
+        available = set()
+        for name in self.categories:
+            try:
+                directory = resolve_safe_category_directory(self.root, name)
+                if any(
+                    image.suffix.lower() in IMAGE_EXTENSIONS and image.is_file()
+                    for image in directory.iterdir()
+                ):
+                    available.add(name)
+            except (OSError, RuntimeError, ValueError):
+                # Older pathlib versions report symlink loops as RuntimeError.
+                continue
+        return frozenset(available)
+
+
+# Clear the snapshots themselves so an in-flight scan cannot repopulate the cache.
+category_snapshots = lru_cache(maxsize=64)(_CategorySnapshot)
+
+
+async def available_meme_categories(context: dict, mapping: dict) -> frozenset[str]:
+    """Get categories containing images in at least one bound pack.
+
+    Args:
+        context: Resolved pack paths for the current request.
+        mapping: Current category descriptions, excluding the review bucket.
+
+    Returns:
+        Category names only. Delivery still checks the files independently.
+    """
+    names = frozenset(mapping)
+    if not names:
+        return frozenset()
+    roots = [
+        Path(directory) / "memes" for directory in context.get("pack_dirs", {}).values()
+    ] or [Path(context["memes_dir"])]
+    available = set()
+    for root in roots:
+        snapshot = category_snapshots(root, names)
+        async with snapshot.lock:
+            try:
+                mtime_ns = (await asyncio.to_thread(root.stat)).st_mtime_ns
+            except OSError:
+                snapshot.expires_at = 0
+                continue
+            # Editing files in existing categories need not change the root mtime.
+            if mtime_ns != snapshot.mtime_ns or time.monotonic() >= snapshot.expires_at:
+                snapshot.available = await asyncio.to_thread(snapshot.scan)
+                snapshot.mtime_ns = mtime_ns
+                snapshot.expires_at = time.monotonic() + 30
+            available.update(snapshot.available)
+    return frozenset(available)
 
 
 def _get_memes_root(pack_id: str | None = None) -> Path:

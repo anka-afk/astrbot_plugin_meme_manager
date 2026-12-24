@@ -21,14 +21,14 @@
   "storage": {
     "description": "存储与图床",
     "type": "object",
-    "hint": "新结构：优先使用此分组配置图床",
+    "hint": "默认仅使用本地存储，需要云端同步时再选择图床。",
     "items": {
       "provider": {
         "description": "图床服务",
         "type": "string",
-        "default": "cloudflare_r2",
-        "options": ["stardots", "cloudflare_r2", "webdav", "lsky"],
-        "hint": "请选择要使用的图床服务"
+        "default": "local",
+        "options": ["local", "stardots", "cloudflare_r2", "webdav", "lsky"],
+        "hint": "local 表示仅本地存储，停用图床同步并保留已填写的图床参数。"
       },
       "providers": {
         "description": "图床参数",

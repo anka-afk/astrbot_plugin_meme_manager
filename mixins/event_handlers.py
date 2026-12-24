@@ -51,6 +51,7 @@ from ..backend.packs.categories import resolve_safe_category_directory
 from ..backend.packs.images import (
     IMAGE_EXTENSIONS,
     DuplicateEmojiError,
+    available_meme_categories,
     save_chat_upload_image,
 )
 from ..backend.packs.preview import (
@@ -1521,7 +1522,7 @@ class EventHandlerMixin:
                             )
                         )
                         content = await asyncio.to_thread(local_path.read_bytes)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         failed_count += 1
                         logger.warning(
                             "聊天上传第 %s/%s 张图片超时：表情包=%s 分类=%s",
@@ -1672,7 +1673,7 @@ class EventHandlerMixin:
                 "无法解析表情选择使用的当前人格",
                 exc_info=True,
             )
-        self._apply_request_prompt(req, event)
+        await self._apply_request_prompt(req, event)
         if event.get_extra("meme_manager_semantic_mode") == "tool":
             if event.get_extra("meme_manager_tool_probability_enabled") is None:
                 enabled = bool(getattr(self, "tool_probability_enabled", False))
@@ -1718,10 +1719,11 @@ class EventHandlerMixin:
         can_search = bool(search_tool and getattr(search_tool, "active", True))
         if send_tool_available:
             mapping = runtime_category_mapping(context.get("category_mapping") or {})
+            available = await available_meme_categories(context, mapping)
             catalog = {
                 key: str(description or "")[:1000]
                 for key, description in mapping.items()
-                if self._get_category_meme_files(event, key)
+                if key in available
             }
             preview_available = bool(
                 catalog
@@ -2244,13 +2246,16 @@ class EventHandlerMixin:
             # 仅由回复后选择器决定选择结果，包括主动放弃。
             found_emotions = []
             try:
+                available = await available_meme_categories(
+                    pack_context, active_category_mapping
+                )
                 category_catalog = [
                     {
                         "id": tag,
                         "description": str(active_category_mapping.get(tag) or ""),
                     }
                     for tag in sorted(valid_emoticons)
-                    if self._get_category_meme_files(event, tag)
+                    if tag in available
                 ]
                 selection = await select_candidates(
                     SelectionTask(
