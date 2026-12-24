@@ -57,6 +57,7 @@ from .mixins.event_handlers import (
     normalize_trigger_scope,
 )
 from .mixins.integration import IntegrationMixin
+from .mixins.meme_service import MemeServiceMixin
 from .mixins.web_api import WebAPIMixin
 from .utils import dict_to_string, load_json
 
@@ -68,7 +69,14 @@ PLUGIN_NAME = "meme_manager"
 WEBUI_LOG_PREFIX = f"[{PLUGIN_NAME}][WebUI]"
 
 
-class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, IntegrationMixin):
+class MemeSender(
+    Star,
+    WebAPIMixin,
+    CommandMixin,
+    EventHandlerMixin,
+    IntegrationMixin,
+    MemeServiceMixin,
+):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
         self._normalize_mixin_handler_module_paths()
@@ -365,7 +373,13 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
         self._semantic_initial_rebuild_task = None
 
     async def initialize(self) -> None:
-        """重载时启动收集，初次启动时延后处理尚未注册的提供方。"""
+        """Register the optional service and start collection when providers are ready."""
+        registry = getattr(self.context, "service", None)
+        if callable(getattr(registry, "provide", None)):
+            # Older AstrBot releases do not export the service decorator.
+            from .service_protocol import MemeSendService
+
+            registry.provide((MemeSendService, self))
         await self.auto_collect_manager.start(defer_missing_provider=True)
 
     @filter.on_astrbot_loaded()

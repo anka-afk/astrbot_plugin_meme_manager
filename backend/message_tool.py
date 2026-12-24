@@ -15,7 +15,7 @@ class OutgoingEvent:
     """隔离选图状态，同时保留原始请求的投递门控。
 
     Args:
-        source: 模型轮次及概率决策所属的事件。
+        source: The originating event, or None for an independent service call.
         session: 已校验的目标会话。
     """
 
@@ -54,6 +54,8 @@ class OutgoingEvent:
         """
         if key in self.extras:
             return self.extras[key]
+        if self.source is None:
+            return default
         value = self.source.get_extra(key)
         return default if value is None else value
 
@@ -64,7 +66,7 @@ class OutgoingEvent:
             key: 扩展属性名称。
             value: 新值。
         """
-        if key == "meme_manager_send_probability_hit":
+        if key == "meme_manager_send_probability_hit" and self.source is not None:
             self.source.set_extra(key, value)
         else:
             self.extras[key] = value
