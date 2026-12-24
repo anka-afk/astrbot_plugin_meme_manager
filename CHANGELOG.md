@@ -2,6 +2,14 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## v5.6.0
+
+- **后台插件可以直接选图和发图**。定时任务等后台插件可通过 `anka/meme_manager:meme-send` 服务调用 `pick_meme` 获取原图路径，或调用 `send_meme` 仅发送图片。服务按目标会话和人格选包，遵守自动配图概率、数量上限及「仅通过工具发送表情」设置。需使用支持插件间服务的 AstrBot，并在「模式」中选择「额外辅助」。旧版宿主可继续使用原有联动接口。[接入示例](https://github.com/anka-afk/astrbot_plugin_meme_manager/blob/v5.6.0/DEVELOPMENT.md#后台选图与发图) · [#245](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/245)
+- **减少重复扫描图包目录**。提示词、发图工具和辅助选图共享非空分类缓存。目录扫描移到后台线程，插件内图片变更会刷新缓存。直接在磁盘上增删图片时，已有分类的变化可能需要约 30 秒才能显示。[#246](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/246)
+- **新增「仅本地存储」选项**。新安装默认停用图床同步。已有用户升级后保留原有图床选择，切换到本地存储也会保留已填参数。
+
+升级后请重载插件并刷新管理页面。
+
 ## v5.5.5
 
 - **修复表情标签前的换行显示**。模型在有效表情标签前直接输出 `\n` 或 `\r\n` 时，消息中会显示真正的换行。普通回复、流式回复、内置 `send_message_to_user` 工具和插件联动接口均已适配。[#242](https://github.com/anka-afk/astrbot_plugin_meme_manager/pull/242)

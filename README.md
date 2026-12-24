@@ -244,12 +244,12 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.5.5
+当前版本：v5.6.0
 
-- 修复普通回复、流式回复和工具发消息时，表情标签前的 `\n` 或 `\r\n` 直接显示在正文中的问题。[#242](https://github.com/anka-afk/astrbot_plugin_meme_manager/pull/242)
-- 保留代码和 Windows 路径里的反斜杠。目标会话图包中找不到对应图片时，语义标签前的转义字符也会保留。
+- 后台插件可通过 [meme-send 服务](DEVELOPMENT.md#后台选图与发图) 为定时推送选图或发送表情，无需消息事件。[#245](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/245)
+- 缓存可用分类，减少每轮对话的目录扫描。新安装默认仅使用本地存储，升级保留原有图床设置。[#246](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/246)
 
-升级后请重载插件。
+升级后请重载插件并刷新管理页面。
 
 完整版本记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 
