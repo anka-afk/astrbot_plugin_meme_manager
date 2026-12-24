@@ -25,7 +25,7 @@ from .backend.auto_collect import AutoCollectManager
 from .backend.decision import DecisionClient
 from .backend.manual_collect import ManualCollectManager
 from .backend.packs.categories import CategoryManager
-from .backend.packs.images import IMAGE_EXTENSIONS
+from .backend.packs.images import available_meme_categories, category_snapshots
 from .backend.packs.preview import (
     MAX_PREVIEW_IMAGES,
     MAX_PREVIEW_PAGES,
@@ -57,6 +57,7 @@ from .mixins.event_handlers import (
     normalize_trigger_scope,
 )
 from .mixins.integration import IntegrationMixin
+from .mixins.meme_service import MemeServiceMixin
 from .mixins.web_api import WebAPIMixin
 from .utils import dict_to_string, load_json
 
@@ -68,7 +69,14 @@ PLUGIN_NAME = "meme_manager"
 WEBUI_LOG_PREFIX = f"[{PLUGIN_NAME}][WebUI]"
 
 
-class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, IntegrationMixin):
+class MemeSender(
+    Star,
+    WebAPIMixin,
+    CommandMixin,
+    EventHandlerMixin,
+    IntegrationMixin,
+    MemeServiceMixin,
+):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
         self._normalize_mixin_handler_module_paths()
@@ -365,7 +373,13 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
         self._semantic_initial_rebuild_task = None
 
     async def initialize(self) -> None:
-        """重载时启动收集，初次启动时延后处理尚未注册的提供方。"""
+        """Register the optional service and start collection when providers are ready."""
+        registry = getattr(self.context, "service", None)
+        if callable(getattr(registry, "provide", None)):
+            # Older AstrBot releases do not export the service decorator.
+            from .service_protocol import MemeSendService
+
+            registry.provide((MemeSendService, self))
         await self.auto_collect_manager.start(defer_missing_provider=True)
 
     @filter.on_astrbot_loaded()
@@ -478,9 +492,9 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
     def _get_image_host_type(self) -> str:
         image_host = self._read_config_value(
             ("storage", "provider"),
-            default="cloudflare_r2",
+            default="local",
         )
-        return str(image_host or "cloudflare_r2").strip().lower()
+        return str(image_host or "local").strip().lower()
 
     def _read_path(self, path: tuple[str, ...], missing=None):
         current = self.config
@@ -1035,7 +1049,7 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
         self._sync_persona_base_prompts(personas)
         self.sys_prompt_add = ""
 
-    def _apply_request_prompt(
+    async def _apply_request_prompt(
         self, req: ProviderRequest, event: AstrMessageEvent | None = None
     ) -> None:
         semantic_mode = ""
@@ -1149,22 +1163,11 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
             if isinstance(context_mapping, dict)
             else runtime_category_mapping(self.category_mapping)
         )
-        # 首次安装时即使没有可用图片，也可能已有分类描述。
-        memes_dirs = [
-            Path(directory) / "memes"
-            for directory in pack_context.get("pack_dirs", {}).values()
-        ] or [Path(pack_context["memes_dir"])]
+        available = await available_meme_categories(pack_context, category_mapping)
         category_mapping = {
             key: description
             for key, description in category_mapping.items()
-            if any(
-                (memes_dir / key).is_dir()
-                and any(
-                    image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS
-                    for image in (memes_dir / key).iterdir()
-                )
-                for memes_dir in memes_dirs
-            )
+            if key in available
         }
         req.system_prompt = self._strip_meme_prompt(req.system_prompt)
         if not category_mapping:
@@ -1176,6 +1179,7 @@ class MemeSender(Star, WebAPIMixin, CommandMixin, EventHandlerMixin, Integration
         ) + self._wrap_meme_prompt(sys_prompt_add)
 
     def _reload_personas(self):
+        category_snapshots.cache_clear()
         pack_context = self._resolve_runtime_pack_context()
         context_mapping = pack_context.get("category_mapping")
         self.category_mapping = runtime_category_mapping(

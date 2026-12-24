@@ -380,7 +380,7 @@ async function initPluginConfig() {
   const hints = {
     "webui.preview_concurrency":
       "每个页面同时加载的预览图片数，保存后刷新页面生效",
-    "storage.provider": "选择图片同步使用的图床服务；切换会保留已填参数",
+    "storage.provider": "选择「仅本地存储」可停用图床同步，切换时会保留已填参数",
     "storage.providers.lsky.url":
       "填写站点根地址，例如 https://img.example.com，不含 /api/v1；仅支持开源版 2.x。",
     "storage.providers.lsky.strategy_id":
@@ -493,6 +493,7 @@ async function initPluginConfig() {
     "generation.message.content_cleanup_rule": "按正则表达式清理分段后的文本",
   };
   const optionLabels = {
+    local: "仅本地存储",
     cloudflare_r2: "Cloudflare R2",
     stardots: "StarDots",
     webdav: "WebDAV",

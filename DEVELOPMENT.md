@@ -67,6 +67,8 @@ backend/
 - `packs/<pack_id>/memes_data.json`：分类与描述。
 - `packs/<pack_id>/memes/`：按分类存放的图片。
 
+分类提示词、主动发图工具和辅助选图共用非空分类缓存。缓存按图包目录和分类名集合区分，最多保留 64 项。扫描和根目录修改时间检查在线程池执行。插件内增删图片或重载人格会清理缓存。手动替换已有分类中的文件时，根目录修改时间可能不变，最多约 30 秒后刷新。发图时仍重新检查实际文件。
+
 ## 解析与消息发送
 
 `backend/meme_parser/context.py` 维护代码、链接、注释与推理区状态；`parser.py` 识别标签并按原文位置编辑；`types.py` 定义不可变结果。完整文本调用 `MemeParser.parse()`，增量文本使用每条回复独立的 `feed()` / `finish()`，不要在会话之间共享解析器实例。
@@ -76,6 +78,39 @@ backend/
 紧邻已识别 `&&…&&` 标记的未转义字面 `\n` 或 `\r\n` 归一为 LF。语义 ID 必须能在目标会话的图包中解析到图片，否则只移除标记，保留原始转义字符。代码等受保护文本及可识别的 Windows 路径（含双引号内带空格的路径）保持原样。工具和联动接口对组件文本和虚拟换行应用标记编辑，再执行自定义清理，不移动媒体组件。
 
 流式装饰钩子在平台消费消息流前过滤文本；最终响应钩子确定选图，平台正常消费完消息流并完成发送后补发图片。补发不依赖 `STREAMING_FINISH` 装饰阶段，兼容插件通过 `event.request_llm()` 发起的流式回复；失败、取消或未消费完的流不补发，后续结束钩子也不会重复发送已处理的选择。普通歧义片段可能缓冲到行尾；待确认的行内反引号片段暂存至闭合或回复结束，未闭合时按普通文本重新解析。待确认片段累计超过 16,384 字符时停止推测并记录 `inline_code_limit_exceeded`，常规模式保留该片段及后续原文，最终标签过滤模式继续清理标记。解析器不是完整 CommonMark 渲染器，不回溯修改已发送内容；单行超过 16,384 字符或推理嵌套超过 64 层时，当前行及后续内容原样通过并记录诊断。
+
+## 后台选图与发图
+
+支持 [AstrBot 插件间服务](https://github.com/AstrBotDevs/AstrBot/blob/master/docs/zh/dev/star/guides/plugin-services.md) 的宿主会在插件初始化后提供 `anka/meme_manager:meme-send`。旧版宿主可继续使用下方的事件接口。协议和类型存根分别见 [service_protocol.py](service_protocol.py) 和 [contract/meme-send](contract/meme-send/__init__.pyi)。
+
+在设置中心的「模式」页选择「额外辅助」，配置聊天模型或决策服务。后台任务发完正文后，可用同一个目标会话的 `umo` 为摘要配图。服务只发送图片，正文由调用方负责。
+
+```python
+from astrbot.api.star import ServiceUnavailableError
+
+
+async def append_meme(context, umo: str, summary: str):
+    try:
+        service = await context.service.require(
+            "anka/meme_manager", "meme-send", timeout=0
+        )
+        return await service.send_meme(umo=umo, text=summary)
+    except ServiceUnavailableError:
+        return None
+```
+
+- `umo` 使用 AstrBot 的完整会话标识，例如 `bot:GroupMessage:123`。可传入 `persona_id` 指定目标人格，省略时由宿主解析。选包沿用会话、人格和默认规则。不需要构造 `AstrMessageEvent`。
+- 只想拿到原图时调用 `await service.pick_meme(umo=umo, text=summary)`。`paths` 中的本地原图归图包所有，请按只读方式使用。选图不会写入发送历史。两个方法分别独立选图，每次调用都会单独判定概率，按需调用其中一个即可。
+- 显式调用服务不依赖 LLM 请求钩子的触发范围。分类和语义选图都遵守自动配图概率、数量上限及「仅通过工具发送表情」设置。服务发送依赖平台支持 `context.send_message`。
+
+两个方法均返回包含 `status`、`reason`、`paths`、`sent` 的字典。仅 `picked` 返回路径，`sent` 字段始终为成功发送张数。部分发送失败时先检查计数，避免重复发送。
+
+| status | 含义 | reason |
+| --- | --- | --- |
+| `picked` / `sent` | 已选图 / 已发送 | 空字符串 |
+| `skipped` | 未启用辅助选图、选图器不可用或没有匹配项 | `selector_disabled`、`selector_unavailable`、`no_match` |
+| `skipped` | 仅工具模式、数量上限为零或未命中概率 | `tool_only`、`limit`、`probability` |
+| `error` | 参数、选图或发送失败 | `invalid_request`、`selection_failed`、`send_failed` |
 
 ## 插件联动接口
 

@@ -51,6 +51,7 @@ from ..backend.packs.categories import resolve_safe_category_directory
 from ..backend.packs.images import (
     IMAGE_EXTENSIONS,
     DuplicateEmojiError,
+    available_meme_categories,
     save_chat_upload_image,
 )
 from ..backend.packs.preview import (
@@ -59,7 +60,7 @@ from ..backend.packs.preview import (
     discard_meme_tool_context,
 )
 from ..backend.packs.resolver import get_pack_paths, load_pack_category_mapping
-from ..backend.selection import SelectionTask, select_candidates
+from ..backend.selection import SelectionResult, SelectionTask, select_candidates
 from ..backend.semantic.models import (
     REVIEW_CATEGORY,
     extract_visible_semantic_reply,
@@ -1007,23 +1008,22 @@ class EventHandlerMixin:
         """根据表情列表构建待发送图片组件，并返回临时文件列表。"""
         return await self._build_selected_meme_images(event, emotions)
 
-    async def _build_selected_meme_images(self, event, selections, *, semantic=False):
-        """构造并重新校验所选图片，提供取消时安全的清理。
+    async def _selected_meme_sources(self, event, selections, *, semantic=False):
+        """Resolve the original files before any transport-specific conversion.
 
         Args:
-            event: 选图上下文及所属投递门控。
-            selections: 有序的分类名称或已验证候选 ID。
-            semantic: 选择结果是否为确切的语义候选。
+            event: Per-request pack and probability state.
+            selections: Ordered categories or semantic IDs.
+            semantic: Whether to validate exact semantic candidates.
 
-        Returns:
-            准备好的图片及其临时转换文件。
+        Yields:
+            Pairs of selection keys and original image paths.
         """
-        images, temp_files = [], []
         if not selections or not self._meme_send_allowed(event):
-            return images, temp_files
+            return
         context = self._resolve_runtime_pack_context(event=event)
         if semantic and not self._semantic_mode_active(event):
-            return images, temp_files
+            return
         limited_selections = self._limit_meme_selection(selections, event)
         resolved_images = (
             await asyncio.to_thread(
@@ -1037,10 +1037,28 @@ class EventHandlerMixin:
                 resolved = resolved_images.get(selection)
                 source = resolved[1] if resolved else None
             else:
-                files = self._get_category_meme_files(event, selection)
+                files = await asyncio.to_thread(
+                    self._get_category_meme_files, event, selection
+                )
                 source = random.choice(files) if files else None
-            if source is None:
-                continue
+            if source is not None:
+                yield selection, source
+
+    async def _build_selected_meme_images(self, event, selections, *, semantic=False):
+        """构造并重新校验所选图片，提供取消时安全的清理。
+
+        Args:
+            event: 选图上下文及所属投递门控。
+            selections: 有序的分类名称或已验证候选 ID。
+            semantic: 选择结果是否为确切的语义候选。
+
+        Returns:
+            准备好的图片及其临时转换文件。
+        """
+        images, temp_files = [], []
+        async for selection, source in self._selected_meme_sources(
+            event, selections, semantic=semantic
+        ):
             final_path = str(source)
             conversion = asyncio.create_task(
                 asyncio.to_thread(self._convert_to_gif, str(source))
@@ -1054,7 +1072,10 @@ class EventHandlerMixin:
                     )
                     == source
                     if semantic
-                    else source in self._get_category_meme_files(event, selection)
+                    else source
+                    in await asyncio.to_thread(
+                        self._get_category_meme_files, event, selection
+                    )
                 )
                 if not valid:
                     continue
@@ -1113,13 +1134,16 @@ class EventHandlerMixin:
             except OSError:
                 logger.warning("[meme_manager] 清理外发表情失败")
 
-    async def _resolve_outgoing_event(self, event):
+    async def _resolve_outgoing_event(self, event, *, persona_id=None):
         """解析目标人格与语义就绪状态，不写入来源状态。
 
         Args:
             event: 已包含已校验目标的隔离事件。
+            persona_id: Optional explicit persona for a background service call.
         """
-        if event.unified_msg_origin == str(event.source.unified_msg_origin):
+        if event.source is not None and event.unified_msg_origin == str(
+            event.source.unified_msg_origin
+        ):
             return
         event.platform_name = resolve_platform_name(
             self.context, event.session.platform_id
@@ -1137,16 +1161,17 @@ class EventHandlerMixin:
         try:
             event.set_extra(
                 "meme_manager_resolved_persona_id",
-                await resolve_effective_persona_id(self.context, event),
+                persona_id or await resolve_effective_persona_id(self.context, event),
             )
         except Exception:
+            if event.source is None:
+                # Background callers have no source persona to fall back to.
+                raise
             logger.warning("[meme_manager] 无法解析外发消息的目标人格", exc_info=True)
         context = self._resolve_runtime_pack_context(event=event)
-        mode = (
-            "llm"
-            if self.emotion_llm_enabled
-            else str(event.source.get_extra("meme_manager_semantic_mode") or "")
-        )
+        mode = "llm" if self.emotion_llm_enabled else ""
+        if not mode and event.source is not None:
+            mode = str(event.source.get_extra("meme_manager_semantic_mode") or "")
         if mode and self._semantic_pack_ready(event=event):
             event.set_extra("meme_manager_semantic_active", True)
             event.set_extra("meme_manager_semantic_mode", mode)
@@ -1521,7 +1546,7 @@ class EventHandlerMixin:
                             )
                         )
                         content = await asyncio.to_thread(local_path.read_bytes)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         failed_count += 1
                         logger.warning(
                             "聊天上传第 %s/%s 张图片超时：表情包=%s 分类=%s",
@@ -1672,7 +1697,7 @@ class EventHandlerMixin:
                 "无法解析表情选择使用的当前人格",
                 exc_info=True,
             )
-        self._apply_request_prompt(req, event)
+        await self._apply_request_prompt(req, event)
         if event.get_extra("meme_manager_semantic_mode") == "tool":
             if event.get_extra("meme_manager_tool_probability_enabled") is None:
                 enabled = bool(getattr(self, "tool_probability_enabled", False))
@@ -1718,10 +1743,11 @@ class EventHandlerMixin:
         can_search = bool(search_tool and getattr(search_tool, "active", True))
         if send_tool_available:
             mapping = runtime_category_mapping(context.get("category_mapping") or {})
+            available = await available_meme_categories(context, mapping)
             catalog = {
                 key: str(description or "")[:1000]
                 for key, description in mapping.items()
-                if self._get_category_meme_files(event, key)
+                if key in available
             }
             preview_available = bool(
                 catalog
@@ -2109,6 +2135,9 @@ class EventHandlerMixin:
                     selection.reason,
                 )
         except Exception as exc:
+            event.set_extra(
+                "meme_manager_selection_result", SelectionResult("failed", [])
+            )
             logger.error(
                 "[meme_manager] 情感辅助语义检索失败：%s",
                 exc,
@@ -2178,6 +2207,15 @@ class EventHandlerMixin:
                 normalize_trigger_scope(getattr(self, "trigger_scope", None)),
             )
             return
+        await self._process_meme_response(event, response)
+
+    async def _process_meme_response(self, event, response: LLMResponse) -> None:
+        """Select memes for a permitted LLM response or explicit service request.
+
+        Args:
+            event: Incoming event or isolated outgoing selection state.
+            response: Response whose visible text is used by the selector.
+        """
         if not response or not response.completion_text:
             return
         if (
@@ -2244,13 +2282,16 @@ class EventHandlerMixin:
             # 仅由回复后选择器决定选择结果，包括主动放弃。
             found_emotions = []
             try:
+                available = await available_meme_categories(
+                    pack_context, active_category_mapping
+                )
                 category_catalog = [
                     {
                         "id": tag,
                         "description": str(active_category_mapping.get(tag) or ""),
                     }
                     for tag in sorted(valid_emoticons)
-                    if self._get_category_meme_files(event, tag)
+                    if tag in available
                 ]
                 selection = await select_candidates(
                     SelectionTask(
@@ -2275,6 +2316,9 @@ class EventHandlerMixin:
                     selection.reason,
                 )
             except Exception as e:
+                event.set_extra(
+                    "meme_manager_selection_result", SelectionResult("failed", [])
+                )
                 logger.error(f"[meme_manager] 情感模型调用失败: {e}")
 
         # 按模型选择的顺序保留分类，每个分类只保留一次。

@@ -236,6 +236,38 @@ def test_startup_cleanup_failure_restores_config(
     assert Path(shared_config.config_path).read_bytes() == before
 
 
+def test_local_storage_disables_sync_and_preserves_credentials(
+    shared_config, start_plugin
+):
+    storage = shared_config["storage"]
+    assert storage["provider"] == "local"
+    storage["providers"]["cloudflare_r2"].update(
+        account_id="account", access_key_id="key", bucket_name="memes"
+    )
+    storage["provider"] = "cloudflare_r2"
+    shared_config.save_config()
+    snapshot, values = describe_settings(shared_config)
+    updated = validate_settings_changes(
+        values, snapshot["fields"], {"storage.provider": "local"}, shared_config.schema
+    )
+    shared_config.save_config(updated)
+    reloaded = AstrBotConfig(shared_config.config_path, schema=shared_config.schema)
+    sender = start_plugin(reloaded)
+    assert (
+        sender.img_sync
+        is sender.img_sync_config
+        is sender.img_sync_provider_type
+        is None
+    )
+    assert reloaded["storage"]["provider"] == "local"
+    assert (
+        reloaded["storage"]["providers"]["cloudflare_r2"]
+        == values["storage"]["providers"]["cloudflare_r2"]
+    )
+    reloaded["storage"]["provider"] = "cloudflare_r2"
+    assert start_plugin(reloaded).img_sync_provider_type == "cloudflare_r2"
+
+
 @pytest.mark.parametrize("provider", ["stardots", "cloudflare_r2", "webdav"])
 def test_current_provider_selection_is_not_guessed_from_credentials(
     shared_config, start_plugin, provider

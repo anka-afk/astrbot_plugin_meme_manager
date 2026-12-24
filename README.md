@@ -97,7 +97,7 @@
 
 ## ☁️ 支持的图床
 
-图床仅用于云端同步，可在**设置中心 → 存储与下载**中选择并配置：
+新安装默认选择「仅本地存储」(`local`)。在**设置中心 → 存储与下载 → 图床连接**中可切换图床，切回本地时会停用图床同步并保留已填参数。升级后已有的图床选择不变。
 
 - 兰空图床（Lsky Pro 开源版 2.x）
 - Cloudflare R2
@@ -218,7 +218,7 @@ Cloudflare R2 使用 MinIO Python SDK 接入 S3 API，不依赖 `boto3` / `botoc
 
 AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，沿用权限、自动配图概率与整轮数量限制。跨会话按目标人格选包，同一目标不重复补图。
 
-其他插件自行请求模型或发送消息时，可通过本插件的公开接口接入表情处理。接口说明与示例见 [开发指南 → 插件联动接口](DEVELOPMENT.md#插件联动接口)，流式处理方式与边界见 [解析与消息发送](DEVELOPMENT.md#解析与消息发送)。
+定时任务等后台插件可通过 [meme-send 服务](DEVELOPMENT.md#后台选图与发图) 按目标会话选图或发送表情，无需消息事件。已有消息事件时可用 [插件联动接口](DEVELOPMENT.md#插件联动接口) 处理正文和表情标记，流式处理方式与边界见 [解析与消息发送](DEVELOPMENT.md#解析与消息发送)。
 
 ## 📝 使用指令
 
@@ -244,12 +244,12 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.5.5
+当前版本：v5.6.0
 
-- 修复普通回复、流式回复和工具发消息时，表情标签前的 `\n` 或 `\r\n` 直接显示在正文中的问题。[#242](https://github.com/anka-afk/astrbot_plugin_meme_manager/pull/242)
-- 保留代码和 Windows 路径里的反斜杠。目标会话图包中找不到对应图片时，语义标签前的转义字符也会保留。
+- 后台插件可通过 [meme-send 服务](DEVELOPMENT.md#后台选图与发图) 为定时推送选图或发送表情，无需消息事件。[#245](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/245)
+- 缓存可用分类，减少每轮对话的目录扫描。新安装默认仅使用本地存储，升级保留原有图床设置。[#246](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/246)
 
-升级后请重载插件。
+升级后请重载插件并刷新管理页面。
 
 完整版本记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 

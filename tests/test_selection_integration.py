@@ -81,7 +81,7 @@ async def test_repeated_request_hook_keeps_original_user_preferences(reply_conte
         ),
         get_config=lambda *args: {},
     )
-    sender._apply_request_prompt = lambda *args: None
+    sender._apply_request_prompt = AsyncMock()
     request = SimpleNamespace(
         prompt="请只用文字回复",
         conversation=None,

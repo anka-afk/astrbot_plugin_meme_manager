@@ -103,8 +103,10 @@ async def test_request_exception_keeps_traceback_and_propagates(webui_api, caplo
 
     subject._register_webui_api("packs", handler, ["POST"], "Test endpoint")
     with caplog.at_level(logging.INFO, logger=logger.name):
-        with pytest.raises(RuntimeError) as caught:
-            await app.test_client().post("/meme_manager/packs")
+        # Quart 0.22's ASGI adapter converts test-mode errors to traceback responses.
+        async with app.test_request_context("/meme_manager/packs", method="POST"):
+            with pytest.raises(RuntimeError) as caught:
+                await app.full_dispatch_request()
 
     assert caught.value is error
     records = [record for record in caplog.records if record.name == logger.name]

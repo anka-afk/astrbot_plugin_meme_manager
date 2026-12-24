@@ -145,7 +145,6 @@ async def test_prefetched_candidate_sending_preserves_the_existing_search_strate
             name="send_meme", description="Send", parameters={"type": "object"}
         )
     )
-    sender._get_category_meme_files = lambda event, category: ["fixture.png"]
     sender.context.send_message = AsyncMock(return_value=True)
     sender._send_meme_image = MethodType(EventHandlerMixin._send_meme_image, sender)
     await sender._inject_meme_prompt_impl(event, request)
@@ -191,7 +190,6 @@ async def test_auxiliary_semantic_mode_keeps_only_granted_direct_search_tools(
     state["selected_provider"] = "actual-reply"
     for name in ("search_memes", "send_meme"):
         shared.add_tool(copy.copy(llm_tools.get_func(name)))
-    sender._get_category_meme_files = lambda event, category: ["fixture.png"]
     if search_permission == "missing":
         shared.remove_tool("search_memes")
     elif search_permission == "inactive":
@@ -336,9 +334,8 @@ async def test_prompt_exposes_available_paths_without_example_ids(
     sender, event, _, request, shared, _, _ = tool_reply
     sender.tool_probability_enabled = False
     shared.add_tool(copy.copy(llm_tools.get_func("send_meme")))
-    sender._get_category_meme_files = lambda event, category: (
-        ["fixture.png"] if category_available else []
-    )
+    if not category_available:
+        sender.category_mapping = {"missing": "Empty category"}
     await sender._inject_meme_prompt_impl(event, request)
     assert "先调用 search_memes" in request.system_prompt
     assert ("按分类选图" in request.system_prompt) is category_available
@@ -368,8 +365,12 @@ async def test_category_sending_modes(tool_reply, tool_only, indexed, delivery):
     supports_tools = delivery != "fallback"
     sender.meme_tool_only = tool_only
     sender.semantic_enabled = not supports_tools
-    provider.provider_config["modalities"] = ["tool_use"] if supports_tools else ["image"]
-    sender._semantic_pack_ready = lambda **kwargs: indexed and kwargs["for_direct_search"]
+    provider.provider_config["modalities"] = (
+        ["tool_use"] if supports_tools else ["image"]
+    )
+    sender._semantic_pack_ready = lambda **kwargs: (
+        indexed and kwargs["for_direct_search"]
+    )
     sender.prompt_head = "Category tags"
     sender.prompt_tail = ""
     sender.prompt_examples = []
@@ -601,13 +602,12 @@ async def test_request_tool_permissions_preserve_shared_tools(tool_reply, restri
     )
     if restriction != "missing":
         shared.add_tool(tool)
-    sender._get_category_meme_files = lambda event, category: ["fixture.png"]
     if restriction == "inactive":
         tool.active = False
     elif restriction == "modality":
         provider.provider_config["modalities"] = ["text"]
     elif restriction == "empty":
-        sender._get_category_meme_files = lambda event, category: []
+        sender.category_mapping = {"missing": "Empty category"}
         sender._semantic_pack_ready = lambda **kwargs: False
     elif restriction == "origin":
         state["meme_manager_llm_request_origin"] = "plugin"

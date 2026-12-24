@@ -77,6 +77,7 @@ def reply_context(tmp_path):
     sender._resolve_runtime_pack_context = lambda **kwargs: {
         "category_mapping": mapping,
         "pack_dir": tmp_path,
+        "memes_dir": tmp_path,
     }
     sender._get_runtime_memes_dir_for_event = lambda event: tmp_path
     sender._send_meme_image = AsyncMock()

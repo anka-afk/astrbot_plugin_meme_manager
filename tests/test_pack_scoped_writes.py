@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from astrbot_plugin_meme_manager.backend.packs import resolver, storage
 from astrbot_plugin_meme_manager.backend.packs.categories import CategoryManager
+from astrbot_plugin_meme_manager.backend.packs.images import available_meme_categories
 from astrbot_plugin_meme_manager.mixins import web_api as web_api_module
 from astrbot_plugin_meme_manager.mixins.web_api import WebAPIMixin
 from PIL import Image as PillowImage
@@ -143,6 +144,9 @@ async def test_category_write_targets_requested_pack(pack_api, pack_runtime):
 @pytest.mark.asyncio
 async def test_emoji_delete_targets_requested_pack(pack_api, pack_runtime):
     app = Quart(__name__)
+    context = {"memes_dir": pack_runtime.packs / "pack-b" / "memes"}
+    mapping = {"happy": "Joy"}
+    assert await available_meme_categories(context, mapping) == {"happy"}
     async with app.test_request_context(
         "/",
         method="POST",
@@ -156,6 +160,7 @@ async def test_emoji_delete_targets_requested_pack(pack_api, pack_runtime):
     assert status == 200
     assert (await response.get_json())["filename"] == "old.png"
     assert not (pack_runtime.packs / "pack-b" / "memes" / "happy" / "old.png").exists()
+    assert not await available_meme_categories(context, mapping)
     assert (pack_runtime.packs / "pack-a" / "memes" / "happy" / "old.png").is_file()
 
 

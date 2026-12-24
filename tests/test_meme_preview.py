@@ -68,7 +68,9 @@ def test_numbering_survives_renames_replacements_and_simultaneous_previews(tmp_p
         ]
         for job in jobs:
             jpeg, images, _ = job.result()
-            assert {number: record[0] for number, record in images.items()} == {1: first}
+            assert {number: record[0] for number, record in images.items()} == {
+                1: first
+            }
             with Image.open(io.BytesIO(jpeg)) as sheet:
                 assert sheet.size == (192, 208)
 
@@ -108,7 +110,11 @@ def test_cleanup_preserves_other_tool_pairs_and_user_images():
     ]
     assert discard_meme_tool_context(messages, preview_only=True)
     assert messages[0].tool_calls == [search, send, other]
-    assert [item.tool_call_id for item in messages[1:4]] == [search.id, send.id, other.id]
+    assert [item.tool_call_id for item in messages[1:4]] == [
+        search.id,
+        send.id,
+        other.id,
+    ]
     assert discard_meme_tool_context(messages)
     assert messages[0].tool_calls == [other]
     assert messages[1] == other_result
@@ -124,6 +130,7 @@ def preview_request(tool_reply, monkeypatch, tmp_path):
     sender.keep_meme_send_summary = True
     provider.provider_config["modalities"] = ["tool_use", "image"]
     context = sender._resolve_runtime_pack_context()
+    context["pack_dirs"] = {"fixture": context["pack_dir"]}
     context["memes_dir"] = context["pack_dir"] / "memes"
     category = context["memes_dir"] / "happy"
     category.mkdir(parents=True)
@@ -140,7 +147,9 @@ def preview_request(tool_reply, monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restriction", ["text_only", "disabled", "not_granted"])
-async def test_preview_requires_vision_setting_and_permission(preview_request, restriction):
+async def test_preview_requires_vision_setting_and_permission(
+    preview_request, restriction
+):
     sender, event, request, provider, _ = preview_request
     if restriction == "text_only":
         provider.provider_config["modalities"] = ["tool_use"]
@@ -170,9 +179,10 @@ async def test_numbered_preview_sends_the_current_original(preview_request):
     assert isinstance(result, CallToolResult)
     assert json.loads(result.content[0].text.split("。", 1)[0])["next_after"] == 1
     assert isinstance(result.content[1], ImageContent)
-    assert json.loads(await sender.preview_memes_tool(event, "happy", after=1))[
-        "reason"
-    ] == "preview_pending"
+    assert (
+        json.loads(await sender.preview_memes_tool(event, "happy", after=1))["reason"]
+        == "preview_pending"
+    )
     preview_message = Message(role="assistant", tool_calls=[tool_call(PREVIEW_TOOL)])
     run_context.messages.append(preview_message)
     assert isinstance(
@@ -180,9 +190,10 @@ async def test_numbered_preview_sends_the_current_original(preview_request):
     )
     assert not run_context.messages
     run_context.messages.append(preview_message)
-    assert json.loads(await sender.preview_memes_tool(event, "happy", after=2))[
-        "reason"
-    ] == "preview_limit"
+    assert (
+        json.loads(await sender.preview_memes_tool(event, "happy", after=2))["reason"]
+        == "preview_limit"
+    )
     assert json.loads(await sender.send_meme_tool(event, "preview:1"))["reason"] == (
         "invalid_preview_candidate"
     )
@@ -307,7 +318,9 @@ async def test_agent_replays_send_receipt_and_sends_again(preview_request):
         yield CallToolResult(content=[TextContent(type="text", text=receipt)])
 
     hooks = BaseAgentRunHooks()
-    hooks.on_agent_begin = lambda context: sender.track_meme_tool_context(event, context)
+    hooks.on_agent_begin = lambda context: sender.track_meme_tool_context(
+        event, context
+    )
     hooks.on_agent_done = lambda context, response: sender.compact_meme_tool_history(
         event, context, response
     )
@@ -401,9 +414,9 @@ async def test_preview_accepts_integral_float_cursor_and_converts_static_to_gif(
 
     for bad_after in (True, False, 1.5, -1, -1.0, float("nan"), float("inf"), "0"):
         assert (
-            json.loads(await sender.preview_memes_tool(event, "happy", after=bad_after))[
-                "reason"
-            ]
+            json.loads(
+                await sender.preview_memes_tool(event, "happy", after=bad_after)
+            )["reason"]
             == "invalid_preview_arguments"
         )
 
