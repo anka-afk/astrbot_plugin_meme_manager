@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .decision import (
+    BAILIAN_WORKSPACE_ID,
     CLOUDFLARE_ACCOUNT_ID,
     CLOUDFLARE_MODELS,
     DecisionClient,
@@ -65,6 +66,8 @@ def describe_settings(config) -> tuple[dict, dict]:
                 "secret",
                 "password",
                 "token",
+                "bailian_token",
+                "ustc_token",
                 "account_id",
                 "access_key_id",
                 "secret_access_key",
@@ -183,7 +186,7 @@ def validate_settings_changes(
             path.endswith(
                 (".url", ".public_url", ".github_accelerator_url", ".base_url")
             )
-            and (path != "decision_service.base_url" or provider != "cloudflare")
+            and (path != "decision_service.base_url" or provider == "systemone")
             and value
         ):
             try:
@@ -207,10 +210,18 @@ def validate_settings_changes(
                 valid_url = False
             if not valid_url:
                 raise ValueError(f"「{label}」需要填写完整的 HTTP 或 HTTPS 地址。")
-        if path == "decision_service.token" and any(
-            ord(char) < 33 or ord(char) >= 127 for char in value
-        ):
+        if path in {
+            "decision_service.token",
+            "decision_service.bailian_token",
+            "decision_service.ustc_token",
+        } and any(ord(char) < 33 or ord(char) >= 127 for char in value):
             raise ValueError("决策服务密钥包含无效字符。")
+        if (
+            path == "decision_service.bailian_workspace_id"
+            and value
+            and not BAILIAN_WORKSPACE_ID.fullmatch(value.strip())
+        ):
+            raise ValueError("请检查百炼业务空间 ID。")
         if path == "decision_service.model" and (
             len(value) > 128
             or any(ord(char) < 32 or ord(char) == 127 for char in value)
@@ -254,7 +265,9 @@ def validate_settings_changes(
                 "missing_account_id": "请填写 Cloudflare 账户 ID。",
                 "invalid_account_id": "Cloudflare 账户 ID 需为 32 位十六进制字符。",
                 "unsupported_model": "决策模型 ID 仅支持 clef、clef-flash、clef-omni。",
-                "invalid_provider": "决策服务提供方仅支持 systemone 或 cloudflare。",
+                "invalid_provider": "请选择有效的决策服务提供方。",
+                "invalid_workspace_id": "请填写有效的百炼业务空间 ID。",
+                "invalid_region": "请选择百炼业务空间所在地域。",
             }.get(status["reason"], "请检查决策服务配置。")
             raise ValueError(reason)
     return updated

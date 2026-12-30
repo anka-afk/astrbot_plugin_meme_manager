@@ -11,8 +11,21 @@ import aiohttp
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
-MAX_QUESTIONS = 32
+MAX_QUESTIONS = {"systemone": 32, "cloudflare": 64, "bailian": 16, "ustc": 128}
 MAX_OPTIONS = 255
+
+PRESET_MODELS = {"bailian": "decision-model", "ustc": "decision"}
+DECISION_PROVIDERS = {"systemone", "cloudflare", *PRESET_MODELS}
+BAILIAN_REGIONS = {
+    "cn-beijing",
+    "ap-southeast-1",
+    "us-east-1",
+    "eu-central-1",
+    "ap-northeast-1",
+    "cn-hongkong",
+}
+BAILIAN_WORKSPACE_ID = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+USTC_BASE_URL = "https://api.llm.ustc.edu.cn/v1"
 
 CLOUDFLARE_BASE_URL = "https://api.cloudflare.com/client/v4"
 CLOUDFLARE_MODELS = {
@@ -20,7 +33,6 @@ CLOUDFLARE_MODELS = {
     "clef": "Clef · 27B",
     "clef-omni": "Clef Omni · 音视频输入",
 }
-CLOUDFLARE_MAX_QUESTIONS = 64
 CLOUDFLARE_REQUEST_BYTES = 13 * 1024 * 1024
 CLOUDFLARE_ACCOUNT_ID = re.compile(r"^[0-9a-fA-F]{32}$")
 CLOUDFLARE_QUESTION_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -50,7 +62,7 @@ class DecisionAnswers(dict):
 
 
 class DecisionClient:
-    """为独立任务共享有界传输，统一 System One 与 Cloudflare 的决策契约。"""
+    """为独立任务共享有界传输，统一各提供方的决策契约。"""
 
     def __init__(self, config: dict):
         """初始化配置，不建立会话或发起推理。
@@ -60,8 +72,7 @@ class DecisionClient:
         """
         values = config if isinstance(config, dict) else {}
         provider = str(values.get("provider") or "systemone").strip().casefold()
-        supported = {"systemone", "cloudflare"}
-        self.provider = provider if provider in supported else "systemone"
+        self.provider = provider if provider in DECISION_PROVIDERS else "systemone"
         self._provider_valid = provider == self.provider
         self.account_id = str(values.get("account_id") or "").strip()
         self.base_url = (
@@ -69,9 +80,21 @@ class DecisionClient:
             .strip()
             .rstrip("/")
         )
-        self.token = str(values.get("token") or "").strip()
-        self.model = str(values.get("model") or "").strip()
-        self._choice_min = 2 if self.provider == "cloudflare" else 1
+        # 预设服务独立保存密钥，切换提供方时不将已有密钥发往其他服务。
+        token_key = (
+            f"{self.provider}_token" if self.provider in PRESET_MODELS else "token"
+        )
+        self.token = str(values.get(token_key) or "").strip()
+        self.model = (
+            PRESET_MODELS.get(self.provider) or str(values.get("model") or "").strip()
+        )
+        if self.provider == "bailian":
+            self.workspace = str(values.get("bailian_workspace_id") or "").strip()
+            self.region = str(values.get("bailian_region") or "cn-beijing").strip()
+            self.base_url = f"https://{self.workspace}.{self.region}.maas.aliyuncs.com/compatible-mode/v1"
+        elif self.provider == "ustc":
+            self.base_url = USTC_BASE_URL
+        self._choice_min = 2 if self.provider in {"cloudflare", "ustc"} else 1
         self.timeout, self._timeout_valid = self._read_timeout(
             values.get("timeout", 15)
         )
@@ -128,7 +151,12 @@ class DecisionClient:
             return "closed"
         if not self._provider_valid:
             return "invalid_provider"
-        if self.provider == "cloudflare":
+        if self.provider == "bailian":
+            if not BAILIAN_WORKSPACE_ID.fullmatch(self.workspace):
+                return "invalid_workspace_id"
+            if self.region not in BAILIAN_REGIONS:
+                return "invalid_region"
+        elif self.provider == "cloudflare":
             if not self.account_id:
                 return "missing_account_id"
             if not CLOUDFLARE_ACCOUNT_ID.fullmatch(self.account_id):
@@ -187,6 +215,8 @@ class DecisionClient:
                 f"{CLOUDFLARE_BASE_URL}/accounts/{self.account_id}"
                 f"/ai/run/@cf/cloudflare/{self.model}"
             )
+        if self.provider == "ustc":
+            return f"{self.base_url}/decisions"
         if self.base_url.endswith("/systemone"):
             return self.base_url
         return f"{self.base_url}/systemone"
@@ -207,7 +237,7 @@ class DecisionClient:
         """读取模型候选，不发送凭据或发起推理。
 
         Returns:
-            按目录顺序排列的模型 ID 和名称。Cloudflare 直接返回本地固定目录。
+            按目录顺序排列的模型 ID 和名称。预设服务直接返回本地固定目录。
 
         Raises:
             DecisionError: 地址、连接、响应大小或目录格式无效。
@@ -215,6 +245,8 @@ class DecisionClient:
         """
         if not self._provider_valid:
             raise DecisionError("invalid_provider")
+        if self.provider in PRESET_MODELS:
+            return [{"id": self.model, "name": self.model}]
         if self.provider == "cloudflare":
             return [
                 {"id": model, "name": name} for model, name in CLOUDFLARE_MODELS.items()
@@ -304,9 +336,10 @@ class DecisionClient:
                 raise DecisionError("invalid_request")
             return ["true", "false"]
         if kind == "score":
+            max_levels = 255 if self.provider == "bailian" else 10
             if (
                 not isinstance(criteria, list)
-                or not 2 <= len(criteria) <= 10
+                or not 2 <= len(criteria) <= max_levels
                 or any(
                     not isinstance(item, str) or not item.strip() for item in criteria
                 )
@@ -330,13 +363,72 @@ class DecisionClient:
             raise DecisionError("invalid_request")
         return options
 
+    @staticmethod
+    def _decisions_question(name: str, question: dict) -> dict:
+        """把具名 System One 问题转换为 /v1/decisions 的数组元素。"""
+        kind = question["type"]
+        instructions = question.get("instructions", "")
+        if not isinstance(instructions, str):
+            raise DecisionError("invalid_request")
+        item = {"name": name, "type": kind, "instructions": instructions}
+        criteria = question.get("criteria")
+        if kind == "noul":
+            item["type"] = "predicate"
+            # predicate 没有 criteria 字段，把正反例保留在判定指令中。
+            for key, label in (("true", "是"), ("false", "否")):
+                if criteria and criteria.get(key):
+                    item["instructions"] += f"\n{label}表示{criteria[key]}。"
+        elif kind == "choice":
+            item["choices"] = [
+                {"value": key, "description": description}
+                for key, description in criteria.items()
+            ]
+        else:
+            item["levels"] = [{"label": label} for label in criteria]
+        return item
+
+    @staticmethod
+    def _decisions_answers(entries) -> dict:
+        """按名称还原答案和概率分布，拒绝可能覆盖前项的重复键。"""
+        if not isinstance(entries, list):
+            raise DecisionError("invalid_response")
+        answers = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise DecisionError("invalid_response")
+            name = entry.get("name")
+            if not isinstance(name, str) or name in answers:
+                raise DecisionError("invalid_response")
+            kind = entry.get("type")
+            if kind == "predicate":
+                answers[name] = {"type": "noul", "noul": entry.get("probability")}
+                continue
+            if kind not in ("choice", "score"):
+                raise DecisionError("invalid_response")
+            answer = {"type": kind, kind: entry.get(kind)}
+            if "confidence" in entry:
+                answer["confidence"] = entry["confidence"]
+            if "probabilities" in entry:
+                distribution = {}
+                if not isinstance(entry["probabilities"], list):
+                    raise DecisionError("invalid_response")
+                for option in entry["probabilities"]:
+                    if not isinstance(option, dict):
+                        raise DecisionError("invalid_response")
+                    key = option.get("value")
+                    if kind == "score" and type(key) is int:
+                        key = str(key)
+                    if not isinstance(key, str) or key in distribution:
+                        raise DecisionError("invalid_response")
+                    distribution[key] = option.get("probability")
+                answer["probabilities"] = distribution
+            answers[name] = answer
+        return answers
+
     def _encode_request(self, state, questions: dict) -> bytes:
         if not isinstance(state, (str, dict, list)) or not isinstance(questions, dict):
             raise DecisionError("invalid_request")
-        max_questions = (
-            CLOUDFLARE_MAX_QUESTIONS if self.provider == "cloudflare" else MAX_QUESTIONS
-        )
-        if not 1 <= len(questions) <= max_questions:
+        if not 1 <= len(questions) <= MAX_QUESTIONS[self.provider]:
             raise DecisionError("invalid_request")
         for name, question in questions.items():
             if (
@@ -352,8 +444,25 @@ class DecisionClient:
                 raise DecisionError("invalid_request")
             self._question_options(question)
         try:
+            payload = {"model": self.model, "state": state, "questions": questions}
+            if self.provider == "ustc":
+                payload = {
+                    "model": self.model,
+                    "input": state
+                    if isinstance(state, str)
+                    else json.dumps(
+                        state,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                        allow_nan=False,
+                    ),
+                    "questions": [
+                        self._decisions_question(name, question)
+                        for name, question in questions.items()
+                    ],
+                }
             body = json.dumps(
-                {"model": self.model, "state": state, "questions": questions},
+                payload,
                 ensure_ascii=False,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -594,7 +703,7 @@ class DecisionClient:
             "Content-Type": "application/json; charset=utf-8",
             "Accept": "application/json",
         }
-        if self.provider != "cloudflare":
+        if self.provider == "systemone":
             headers["Idempotency-Key"] = str(uuid.uuid4())
 
         async def request_once():
@@ -646,7 +755,10 @@ class DecisionClient:
             payload = self._cloudflare_payload(payload)
         if not isinstance(payload, dict):
             raise DecisionError("invalid_response")
-        answers = self._validate_answers(questions, payload.get("answers"))
+        raw_answers = payload.get("answers")
+        if self.provider == "ustc":
+            raw_answers = self._decisions_answers(raw_answers)
+        answers = self._validate_answers(questions, raw_answers)
         reported_usage = payload.get("usage")
         usage = (
             {

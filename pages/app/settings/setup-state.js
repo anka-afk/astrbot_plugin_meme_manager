@@ -1,3 +1,22 @@
+export const presetModels = { bailian: "decision-model", ustc: "decision" };
+
+export function decisionSecrets(fields, changes) {
+  const provider =
+    changes.get("decision_service.provider") ??
+    fields.get("decision_service.provider")?.value;
+  const token = presetModels[provider]
+    ? `decision_service.${provider}_token`
+    : "decision_service.token";
+  return {
+    tokenConfigured: changes.has(token)
+      ? Boolean(changes.get(token))
+      : Boolean(fields.get(token)?.configured),
+    accountIdConfigured:
+      !changes.has("decision_service.account_id") &&
+      Boolean(fields.get("decision_service.account_id")?.configured),
+  };
+}
+
 export function describeSetup(
   values,
   {
@@ -43,7 +62,9 @@ export function describeSetup(
     decision && "辅助配图",
     collectionEnabled && collectionDecision && "自动收集",
   ].filter(Boolean);
-  const cloudflare = values["decision_service.provider"] === "cloudflare";
+  const provider = values["decision_service.provider"] || "systemone";
+  const cloudflare = provider === "cloudflare";
+  const preset = presetModels[provider];
 
   if (cloudflare) {
     const accountId = String(
@@ -61,13 +82,21 @@ export function describeSetup(
         group: "decision-service",
         path: "decision_service.account_id",
       });
-  } else if (!values["decision_service.base_url"])
+  } else if (provider === "bailian") {
+    const workspace = String(values["decision_service.bailian_workspace_id"] || "").trim();
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(workspace))
+      serviceIssues.push({
+        text: "填写有效的百炼业务空间 ID",
+        group: "decision-service",
+        path: "decision_service.bailian_workspace_id",
+      });
+  } else if (!preset && !values["decision_service.base_url"])
     serviceIssues.push({
       text: "填写决策服务地址",
       group: "decision-service",
       path: "decision_service.base_url",
     });
-  else {
+  else if (!preset) {
     try {
       const url = new URL(values["decision_service.base_url"]);
       if (
@@ -91,9 +120,9 @@ export function describeSetup(
     serviceIssues.push({
       text: "填写决策服务密钥",
       group: "decision-service",
-      path: "decision_service.token",
+      path: preset ? `decision_service.${provider}_token` : "decision_service.token",
     });
-  const decisionModel = String(values["decision_service.model"] || "").trim();
+  const decisionModel = preset || String(values["decision_service.model"] || "").trim();
   if (!decisionModel)
     serviceIssues.push({
       text: cloudflare ? "填写 Cloudflare 决策模型 ID" : "填写决策模型 ID",
@@ -111,7 +140,7 @@ export function describeSetup(
     });
 
   const selector = decision
-    ? `决策模型 · ${values["decision_service.model"] || "尚未填写"}`
+    ? `决策模型 · ${decisionModel || "尚未填写"}`
     : postReply
     ? selectionProvider
       ? chatNames.get(selectionProvider) ||
@@ -257,6 +286,7 @@ export function describeSetup(
     selectionIssues,
     collectionIssues,
     serviceIssues,
+    decisionModel,
     consumers,
     requestNote,
     preparationWarning:

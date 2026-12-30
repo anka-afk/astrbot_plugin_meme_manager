@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { describeSetup } from "../../pages/app/settings/setup-state.js";
+import { decisionSecrets, describeSetup } from "../../pages/app/settings/setup-state.js";
 
 const source = await readFile(
   new URL("../../pages/app/settings/config.js", import.meta.url),
@@ -152,7 +152,7 @@ test("脱敏账户允许再次保存，清除或错误草稿仍被拦截", () =>
   ]) {
     let error = "";
     vm.runInNewContext(`(() => {${source.slice(start, end)}})()`, {
-      fields, changes: new Map([[path, value]]), providers, describeSetup,
+      fields, changes: new Map([[path, value]]), providers, describeSetup, decisionSecrets,
       showFieldError: (path) => { error = path; },
     });
     assert.equal(error, expected);
@@ -216,4 +216,33 @@ test("dimension edits preserve hidden drafts and revert the original persisted f
         assert.deepEqual([...changes], [draft]);
       }
     }
+});
+
+test("百炼和中国科大使用各自的密钥和固定模型，保留其他提供方草稿", () => {
+  const fields = new Map([
+    ["decision_service.token", { configured: true }],
+    ["decision_service.bailian_token", { configured: true }],
+  ]);
+  const changes = new Map([["decision_service.provider", "ustc"]]);
+  const values = {
+    "generation.emotion.llm.enabled": true,
+    "generation.emotion.llm.backend": "decision",
+    "decision_service.base_url": "",
+    "decision_service.model": "clef",
+  };
+  const setup = () => describe({ ...values, ...Object.fromEntries(changes) },
+    decisionSecrets(fields, changes));
+  assert.equal(setup().decisionModel, "decision");
+  assert.deepEqual(setup().serviceIssues.map(x => x.path), ["decision_service.ustc_token"]);
+  changes.set("decision_service.ustc_token", "campus-fixture");
+  assert.deepEqual(setup().serviceIssues, []);
+  changes.set("decision_service.provider", "bailian");
+  assert.equal(setup().decisionModel, "decision-model");
+  assert.deepEqual(setup().serviceIssues.map(x => x.path), ["decision_service.bailian_workspace_id"]);
+  changes.set("decision_service.bailian_workspace_id", "ws-demo");
+  assert.deepEqual(setup().serviceIssues, []);
+  changes.set("decision_service.bailian_token", "");
+  assert.deepEqual(setup().serviceIssues.map(x => x.path), ["decision_service.bailian_token"]);
+  changes.set("decision_service.provider", "systemone");
+  assert.equal(setup().decisionModel, "clef");
 });

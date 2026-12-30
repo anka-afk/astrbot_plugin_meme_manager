@@ -362,3 +362,60 @@ def test_tool_only_skips_decision_requirement_for_selection_only(shared_config):
             },
             shared_config.schema,
         )
+
+
+@pytest.mark.parametrize(
+    "provider,model", [("bailian", "decision-model"), ("ustc", "decision")]
+)
+@pytest.mark.asyncio
+async def test_preset_settings_and_connection(
+    settings_api, monkeypatch, provider, model
+):
+    snapshot, values = describe_settings(settings_api.config)
+    changes = {
+        "decision_service.provider": provider,
+        "decision_service.bailian_workspace_id": "ws-demo",
+        "decision_service.bailian_region": "ap-southeast-1",
+        f"decision_service.{provider}_token": "preset-fixture",
+        "decision_service.token": "unrelated-fixture",
+        "decision_service.model": "clef",
+        "auto_collect.enabled": True,
+        "auto_collect.judgment_backend": "decision",
+    }
+    updated = validate_settings_changes(
+        values, snapshot["fields"], changes, settings_api.config.schema
+    )
+    settings_api.config.update(updated)
+    settings_api.config.save_config()
+    public, _ = describe_settings(settings_api.config)
+    assert "fixture" not in json.dumps(public)
+    field = next(
+        f for f in public["fields"] if f["path"] == f"decision_service.{provider}_token"
+    )
+    assert field["secret"] and field["configured"] and not field["value"]
+
+    status, body = await settings_call(
+        settings_api, "decision_models", {"provider": provider}
+    )
+    assert status == 200 and body["models"][0]["id"] == model
+    observed = []
+
+    async def evaluate(client, state, questions):
+        assert client.ready
+        observed.append(client.token)
+        if provider == "bailian":
+            assert (
+                client.base_url
+                == "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+            )
+        return DecisionAnswers(
+            {"ping": {"type": "choice", "choice": "pong"}}, model=client.model
+        )
+
+    monkeypatch.setattr(DecisionClient, "evaluate", evaluate)
+    for draft in ({}, {f"{provider}_token": "draft-fixture"}):
+        status, body = await settings_call(settings_api, "decision_test", draft)
+        assert status == 200 and body["ok"] and body["model"] == model
+        assert "fixture" not in json.dumps(body)
+    assert observed == ["preset-fixture", "draft-fixture"]
+    assert describe_settings(settings_api.config)[0]["revision"] == public["revision"]

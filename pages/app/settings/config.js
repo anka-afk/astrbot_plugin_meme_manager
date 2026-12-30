@@ -1,5 +1,5 @@
 import { openStorageGuide } from "./storage-guide.js";
-import { describeSetup } from "./setup-state.js";
+import { decisionSecrets, describeSetup, presetModels } from "./setup-state.js";
 
 const configState = { dirty: false, busy: false };
 window.MemeSettings = configState;
@@ -394,13 +394,15 @@ async function initPluginConfig() {
     "community.github_accelerator_url":
       "下载 GitHub 资源时使用此前缀，留空直连",
     "decision_service.provider":
-      "systemone 使用 System One 决策服务；cloudflare 使用 Workers AI 的 clef 系列决策模型",
+      "辅助配图与自动收集共用。百炼和中国科大分别保存自己的密钥",
     "decision_service.account_id":
       "REST 地址 /accounts/{账户ID}/ 中的 32 位十六进制账户 ID；仅 Cloudflare 提供方必填",
     "decision_service.base_url":
-      "仅 System One 使用：v1 服务地址；Cloudflare 提供方忽略此字段",
+      "填写 System One 的 v1 服务地址",
+    "decision_service.token":
+      "填写 System One API 密钥或具备 Workers AI 运行权限的 Cloudflare 令牌",
     "decision_service.model":
-      "System One 填写模型 ID；Cloudflare 填写 clef、clef-flash 或 clef-omni；「测试连接」发送一次极小请求",
+      "「测试连接」会发起一次请求，可能消耗少量额度",
     "decision_service.timeout": "单次决策任务的最长等待时间",
     "decision_service.max_concurrency": "辅助配图与自动收集共享的请求并发上限",
     "semantic.enabled": "开启后按图片语义检索，索引不可用时回退分类",
@@ -504,6 +506,14 @@ async function initPluginConfig() {
     decision: "决策服务",
     systemone: "System One 决策服务",
     cloudflare: "Cloudflare Workers AI",
+    bailian: "阿里云百炼 · decision-model",
+    ustc: "中国科大 · decision（d3-turbo）",
+    "cn-beijing": "北京",
+    "ap-southeast-1": "新加坡",
+    "us-east-1": "美国（弗吉尼亚）",
+    "eu-central-1": "德国（法兰克福）",
+    "ap-northeast-1": "日本（东京）",
+    "cn-hongkong": "中国香港",
     generated: "由聊天模型生成",
     reply_text: "使用可见回复文本",
     vision: "视觉模型合并判断",
@@ -555,18 +565,28 @@ async function initPluginConfig() {
   }
 
   function updateDecisionModelControl(provider) {
-    const cloudflare = (provider ?? decisionProvider()) === "cloudflare";
+    provider ??= decisionProvider();
+    const cloudflare = provider === "cloudflare";
+    const preset = presetModels[provider];
     const control = controls.get("decision_service.model");
     const choices = document.getElementById(
       "config-decision_service-model-choices",
     );
     const help = document.getElementById("config-decision_service-model-hint");
     const button = document.getElementById("fetch-decision-models");
-    if (control)
+    if (control) {
+      control.readOnly = Boolean(preset);
+      control.value =
+        preset ??
+        changes.get("decision_service.model") ??
+        fields.get("decision_service.model")?.value ??
+        "";
       control.placeholder = cloudflare
         ? "clef、clef-flash 或 clef-omni"
         : "从列表选择或填写模型 ID";
+    }
     if (choices) {
+      choices.hidden = Boolean(preset);
       choices.replaceChildren(new Option("从列表选择…", ""));
       const baseUrl = String(
         changes.get("decision_service.base_url") ??
@@ -583,12 +603,14 @@ async function initPluginConfig() {
       choices.disabled = choices.options.length <= 1;
     }
     if (button) {
-      button.hidden = cloudflare;
+      button.hidden = cloudflare || Boolean(preset);
       button.disabled = false;
       button.textContent = "获取列表";
     }
     if (help)
-      help.textContent = cloudflare
+      help.textContent = preset
+        ? `模型由平台指定。${help.dataset.baseHint}`
+        : cloudflare
         ? `${help.dataset.baseHint}；从列表选择或手动填写`
         : `${help.dataset.baseHint}；可获取列表或手动填写`;
     if (help) help.dataset.state = "";
@@ -866,12 +888,7 @@ async function initPluginConfig() {
     );
     const setup = describeSetup(values, {
       providers,
-      tokenConfigured: changes.has("decision_service.token")
-        ? Boolean(changes.get("decision_service.token"))
-        : Boolean(fields.get("decision_service.token")?.configured),
-      accountIdConfigured:
-        !changes.has("decision_service.account_id") &&
-        Boolean(fields.get("decision_service.account_id")?.configured),
+      ...decisionSecrets(fields, changes),
       semanticStatus,
       defaultPack: packs.find((pack) => pack.is_default),
       embeddingChanged: changes.has("semantic.embedding_provider_id"),
@@ -938,7 +955,7 @@ async function initPluginConfig() {
     if (reference) {
       reference.hidden = !selectionDecision;
       reference.textContent = `决策服务：${
-        currentValue("decision_service.model") || "未配置"
+        setup.decisionModel || "未配置"
       }。`;
       const serviceLink = document.createElement("button");
       serviceLink.type = "button";
@@ -1010,7 +1027,16 @@ async function initPluginConfig() {
             decisionProvider() !== "cloudflare") ||
           (!query &&
             row.dataset.path === "decision_service.base_url" &&
-            decisionProvider() === "cloudflare") ||
+            decisionProvider() !== "systemone") ||
+          (!query &&
+            row.dataset.path.startsWith("decision_service.bailian_") &&
+            decisionProvider() !== "bailian") ||
+          (!query &&
+            row.dataset.path === "decision_service.ustc_token" &&
+            decisionProvider() !== "ustc") ||
+          (!query &&
+            row.dataset.path === "decision_service.token" &&
+            Boolean(presetModels[decisionProvider()])) ||
           (Boolean(query) && !row.dataset.search.includes(query));
         if (card === dialogContent && row.dataset.path === dialogFieldPath)
           row.hidden = false;
@@ -1440,14 +1466,15 @@ async function initPluginConfig() {
             if (testService.disabled || configState.busy) return;
             const requestId = ++decisionHintRequest;
             const draft = {};
-            for (const name of [
-              "provider",
-              "account_id",
-              "base_url",
-              "token",
-              "model",
-              "timeout",
-            ]) {
+            const provider = changes.get("decision_service.provider") ??
+              fields.get("decision_service.provider")?.value;
+            const names = {
+              bailian: ["bailian_workspace_id", "bailian_region", "bailian_token"],
+              ustc: ["ustc_token"],
+              cloudflare: ["account_id", "token", "model"],
+              systemone: ["base_url", "token", "model"],
+            };
+            for (const name of ["provider", "timeout", ...(names[provider] || [])]) {
               const path = `decision_service.${name}`;
               const field = fields.get(path);
               if (changes.has(path)) draft[name] = changes.get(path);
@@ -1761,7 +1788,7 @@ async function initPluginConfig() {
       if (path === "storage.provider") activeFlowGroup = "";
       if (
         path === "decision_service.base_url" &&
-        decisionProvider() !== "cloudflare"
+        decisionProvider() === "systemone"
       ) {
         modelListRequest++;
         decisionModels = [];
@@ -1872,12 +1899,7 @@ async function initPluginConfig() {
       ),
       {
         providers,
-        tokenConfigured: changes.has("decision_service.token")
-          ? Boolean(changes.get("decision_service.token"))
-          : Boolean(fields.get("decision_service.token")?.configured),
-        accountIdConfigured:
-          !changes.has("decision_service.account_id") &&
-          Boolean(fields.get("decision_service.account_id")?.configured),
+        ...decisionSecrets(fields, changes),
       },
     );
     if (setup.consumers.length && setup.serviceIssues.length) {

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 import pytest
 from aiohttp import web
@@ -32,6 +33,8 @@ async def client_for(handler, **overrides):
             **overrides,
         }
     )
+    if client.provider in {"bailian", "ustc"}:
+        client.base_url = f"http://127.0.0.1:{port}{urlsplit(client.base_url).path}"
     try:
         yield client
     finally:
@@ -408,3 +411,187 @@ async def test_non_string_criteria_values_rejected_before_network(invalid_questi
         with pytest.raises(DecisionError, match="invalid_request"):
             await client.evaluate({"task": "meme_selection"}, invalid_questions)
     assert not called
+
+
+@pytest.mark.parametrize(
+    "provider,model,endpoint",
+    [
+        ("ustc", "decision", "https://api.llm.ustc.edu.cn/v1/decisions"),
+        (
+            "bailian",
+            "decision-model",
+            "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone",
+        ),
+    ],
+)
+async def test_preset_target_and_credentials(provider, model, endpoint):
+    config = {
+        "provider": provider,
+        "bailian_workspace_id": "ws-demo",
+        "base_url": "https://other.invalid/v1",
+        "model": "clef",
+        "token": "other-secret",
+    }
+    client = DecisionClient(config)
+    assert client.status()["reason"] == "missing_token"
+    assert await client.list_models() == [{"id": model, "name": model}]
+    assert client._session is None
+    client = DecisionClient({**config, f"{provider}_token": "preset-secret"})
+    assert client.ready and client._endpoint() == endpoint
+    assert client.model == model and client.token == "preset-secret"
+    assert "secret" not in json.dumps(client.status())
+
+
+@pytest.mark.parametrize(
+    "workspace", ["", "x.y", "x/@evil.test", "x:80", "-x", "x" * 64]
+)
+async def test_bailian_workspace_must_be_a_single_host_label(workspace):
+    client = DecisionClient({"provider": "bailian", "bailian_workspace_id": workspace})
+    assert client.status()["reason"] == "invalid_workspace_id"
+
+
+async def test_bailian_limits_and_region_checked_before_request():
+    config = {
+        "provider": "bailian",
+        "bailian_workspace_id": "ws-demo",
+        "bailian_token": "fixture",
+    }
+    client = DecisionClient({**config, "bailian_region": "invalid"})
+    assert client.status()["reason"] == "invalid_region"
+    client = DecisionClient(config)
+    qs = {f"q{i}": {"type": "noul"} for i in range(17)}
+    with pytest.raises(DecisionError, match="invalid_request"):
+        await client.evaluate({}, qs)
+    assert client._session is None
+    qs.pop("q16")
+    qs["q0"] = {"type": "score", "criteria": [str(i) for i in range(11)]}
+    assert len(json.loads(client._encode_request({}, qs))["questions"]) == 16
+
+
+async def test_bailian_systemone_protocol():
+    state = {"task": "meme_selection", "reply": "好耶"}
+
+    async def handler(request):
+        assert request.path == "/compatible-mode/v1/systemone"
+        assert request.headers["Authorization"] == "Bearer bailian-fixture"
+        assert await request.json() == {
+            "model": "decision-model",
+            "state": state,
+            "questions": questions(),
+        }
+        return web.json_response(payload(probabilities={"c0": 0.91, "skip": 0.09}))
+
+    async with client_for(
+        handler,
+        provider="bailian",
+        bailian_workspace_id="ws-demo",
+        bailian_region="ap-southeast-1",
+        bailian_token="bailian-fixture",
+    ) as client:
+        answers = await client.evaluate(state, questions())
+        assert answers["selection"]["choice"] == "c0"
+        assert client.request_counts == {"meme_selection": 1}
+
+
+async def test_ustc_decisions_round_trip():
+    state = {"task": "auto_collect_judgment", "data": {"caption": "猫猫"}}
+    qs = {
+        "meme_usage": {
+            "type": "noul",
+            "instructions": "适合吗？",
+            "criteria": {"true": "表情", "false": "照片"},
+        },
+        "category": {
+            "type": "choice",
+            "instructions": "分类",
+            "criteria": {"c0": "开心", "unknown": "未知"},
+        },
+        "fit": {"type": "score", "instructions": "评分", "criteria": ["低", "高"]},
+    }
+
+    async def handler(request):
+        assert request.path == "/v1/decisions"
+        assert request.headers["Authorization"] == "Bearer campus-fixture"
+        body = await request.json()
+        assert set(body) == {"model", "input", "questions"}
+        assert body["model"] == "decision" and json.loads(body["input"]) == state
+        predicate, choice, score = body["questions"]
+        assert predicate["type"] == "predicate" and predicate["name"] == "meme_usage"
+        assert (
+            "表情" in predicate["instructions"] and "照片" in predicate["instructions"]
+        )
+        assert choice == {
+            "type": "choice",
+            "name": "category",
+            "instructions": "分类",
+            "choices": [
+                {"value": "c0", "description": "开心"},
+                {"value": "unknown", "description": "未知"},
+            ],
+        }
+        assert score["levels"] == [{"label": "低"}, {"label": "高"}]
+        return web.json_response(
+            {
+                "answers": [
+                    {
+                        "name": "category",
+                        "type": "choice",
+                        "choice": "c0",
+                        "confidence": 0.8,
+                        "probabilities": [
+                            {"value": "c0", "probability": 0.9},
+                            {"value": "unknown", "probability": 0.1},
+                        ],
+                    },
+                    {"name": "meme_usage", "type": "predicate", "probability": 0},
+                    {
+                        "name": "fit",
+                        "type": "score",
+                        "score": 0.7,
+                        "probabilities": [
+                            {"value": 0, "probability": 0.3},
+                            {"value": 1, "probability": 0.7},
+                        ],
+                    },
+                ],
+                "usage": {"input_tokens": 34},
+            }
+        )
+
+    async with client_for(
+        handler, provider="ustc", ustc_token="campus-fixture"
+    ) as client:
+        answers = await client.evaluate(state, qs)
+        assert answers["meme_usage"] == {"type": "noul", "noul": 0}
+        assert answers["category"]["probabilities"] == {"c0": 0.9, "unknown": 0.1}
+        assert answers["category"]["confidence"] == 0.8
+        assert answers["fit"]["probabilities"] == {"0": 0.3, "1": 0.7}
+        assert answers.model == "decision" and answers.usage == {"input_tokens": 34}
+        assert client.request_counts == {"auto_collect_judgment": 1}
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"name": "wrong"},
+        {"choice": "wrong"},
+        {"type": "predicate", "probability": 1},
+        {"probabilities": [{"value": "c0", "probability": 1.1}]},
+        {"probabilities": [{"value": "c0", "probability": 0.5}] * 2},
+        {"probabilities": [{"value": "other", "probability": 1}]},
+        {"probabilities": None},
+        {"confidence": False},
+        {},
+    ],
+)
+async def test_ustc_rejects_malformed_or_duplicate_answers(updates):
+    async def handler(request):
+        answer = {"type": "choice", "name": "selection", "choice": "c0", **updates}
+        return web.json_response({"answers": [answer] if updates else [answer, answer]})
+
+    async with client_for(
+        handler, provider="ustc", ustc_token="campus-fixture"
+    ) as client:
+        with pytest.raises(DecisionError, match="invalid_response|invalid_probability"):
+            await client.evaluate({}, questions())
+        assert client.request_counts == {"other": 1}
