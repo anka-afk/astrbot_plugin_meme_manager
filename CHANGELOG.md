@@ -2,9 +2,12 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
-## 未发布
+## v5.6.1
 
-- 决策服务新增阿里云百炼 `decision-model` 和中国科大大模型公共服务平台 `decision`，辅助配图和自动收集均可使用。两家分别保存密钥，可在设置中心测试连接。[#248](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/248)
+- **决策服务新增阿里云百炼和中国科大大模型公共服务平台**。辅助配图和自动收集都能使用。百炼使用 `decision-model`，请填写业务空间 ID、对应地域和 API Key。中国科大使用 `decision`（显示名 `d3-turbo`），请填写有调用权限的项目 API Key，并确保机器人能访问校内服务。[#248](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/248)
+- 在「设置中心 → 决策服务」选择提供方后，插件自动匹配地址和模型。两家服务分别保存密钥，切换时保留原有配置。「测试连接」只使用当前服务的配置，会消耗少量额度。
+
+升级后请重载插件并刷新管理页面。
 
 ## v5.6.0
 

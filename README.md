@@ -257,10 +257,10 @@ AstrBot 内置 `send_message_to_user` 自动支持表情标记和辅助选图，
 
 ## 📜 更新日志
 
-当前版本：v5.6.0
+当前版本：v5.6.1
 
-- 后台插件可通过 [meme-send 服务](DEVELOPMENT.md#后台选图与发图) 为定时推送选图或发送表情，无需消息事件。[#245](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/245)
-- 缓存可用分类，减少每轮对话的目录扫描。新安装默认仅使用本地存储，升级保留原有图床设置。[#246](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/246)
+- 辅助配图和自动收集新增阿里云百炼 `decision-model` 和中国科大大模型公共服务平台 `decision`。[#248](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/248)
+- 在「设置中心 → 决策服务」选择提供方即可自动匹配地址和模型。两家服务分别保存密钥，可单独测试连接。
 
 升级后请重载插件并刷新管理页面。
 
