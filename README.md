@@ -182,7 +182,20 @@ Cloudflare R2 使用 MinIO Python SDK 接入 S3 API，不依赖 `boto3` / `botoc
 
 已知图片 ID 时，主模型可在当前会话绑定的表情包中直接引用该图片，跳过本轮语义检索。短 ID 须能唯一匹配一个图片条目。同一条目存在于多个绑定包时，直接引用会按绑定顺序选一个有效副本，本轮检索返回的 ID 则沿用候选来源。
 
-额外辅助支持聊天模型或决策服务，均增加请求。聊天模型留空跟随主模型；决策服务支持 [System One](https://docs.system-one.dev/zh-CN/docs/api) 和 Cloudflare Workers AI 的 `clef` 系列，配置后可点「测试连接」（消耗少量额度，不保存设置）。账户 ID 与密钥留空保留，点「清除」才移除。单选或不发送，失败保留文字。语义检索默认由聊天模型生成检索词，也可直接使用回复文本。
+额外辅助支持聊天模型或决策服务，均增加请求。聊天模型留空跟随主模型。决策服务每次最多选一项，也可不发送，失败时保留文字。语义检索默认由聊天模型生成检索词，也可直接使用回复文本。
+
+**配置决策服务**
+
+在「设置中心 → 决策服务」选择提供方，辅助配图和自动收集可分别启用同一份配置。「测试连接」会发送一次小请求，可能消耗额度，不会保存草稿。
+
+| 提供方 | 配置方法 |
+| --- | --- |
+| [System One](https://docs.system-one.dev/zh-CN/docs/api) | 填写 v1 基础地址、服务密钥和模型 ID，可获取模型列表。 |
+| Cloudflare Workers AI | 填写账户 ID、有 Workers AI 权限的令牌，选择 `clef`、`clef-flash` 或 `clef-omni`。 |
+| [阿里云百炼](https://help.aliyun.com/zh/model-studio/decision-model-api) | 填写业务空间 ID，选择对应地域（默认北京），填写该地域的百炼 API Key。插件自动拼接业务空间地址，使用 `decision-model`。 |
+| [中国科大大模型公共服务平台](https://llm.ustc.edu.cn/guide/api-usage/#decisions) | 在能访问校内服务的环境中部署机器人，填写有 `decision` 权限的项目 API Key。插件调用 `https://api.llm.ustc.edu.cn/v1/decisions`，模型调用名为 `decision`，平台显示名为 `d3-turbo`。 |
+
+百炼和中国科大分别保存密钥，自动指定地址和模型。切换提供方时保留原来的配置。已保存的密钥留空保留，点「清除」才移除。
 
 **发送概率与工具调用**
 

@@ -109,6 +109,8 @@ DECISION_TEST_MESSAGES = {
     "invalid_base_url": "决策服务基础地址需要填写完整的 HTTP 或 HTTPS 地址。",
     "missing_account_id": "请填写 Cloudflare 账户 ID。",
     "invalid_account_id": "Cloudflare 账户 ID 需为 32 位十六进制字符。",
+    "invalid_workspace_id": "请填写有效的百炼业务空间 ID。",
+    "invalid_region": "请选择百炼业务空间所在地域。",
     "missing_token": "请填写决策服务密钥。",
     "invalid_token": "决策服务密钥包含无效字符。",
     "missing_model": "请填写决策模型 ID。",
@@ -4347,9 +4349,9 @@ class WebAPIMixin:
         """读取模型候选，不保存凭据或发起推理。
 
         Returns:
-            模型 ID 和名称，或脱敏后的错误。Cloudflare 返回本地固定目录。
+            模型 ID 和名称，或脱敏后的错误。预设服务返回本地固定目录。
         """
-        from ..backend.decision import DecisionClient, DecisionError
+        from ..backend.decision import DECISION_PROVIDERS, DecisionClient, DecisionError
 
         data = await request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -4358,7 +4360,7 @@ class WebAPIMixin:
         if not isinstance(provider, str):
             return jsonify({"message": "请选择有效的决策服务提供方。"}), 400
         provider = provider.strip().casefold()
-        if provider not in {"systemone", "cloudflare"}:
+        if provider not in DECISION_PROVIDERS:
             return jsonify({"message": "请选择有效的决策服务提供方。"}), 400
         config = {"provider": provider, "timeout": 8}
         if provider == "systemone":
@@ -4400,7 +4402,17 @@ class WebAPIMixin:
         data = await request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({"ok": False, "message": "请求格式不正确。"}), 400
-        names = ("provider", "account_id", "base_url", "token", "model")
+        names = (
+            "provider",
+            "account_id",
+            "base_url",
+            "token",
+            "model",
+            "bailian_workspace_id",
+            "bailian_region",
+            "bailian_token",
+            "ustc_token",
+        )
         if any(name in data and not isinstance(data[name], str) for name in names):
             return jsonify({"ok": False, "message": "配置字段需要填写文本。"}), 400
         try:

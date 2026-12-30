@@ -77,3 +77,28 @@ test("编辑、清除和重绘后丢弃旧响应，等待期间不重复请求",
     }
   }
 });
+
+test("预设服务连接测试提交当前提供方的密钥和百炼地域草稿", async () => {
+  for (const provider of ["bailian", "ustc"]) {
+    const state = fixture(async () => ({ ok: true }), {
+      "decision_service.provider": provider,
+      ["decision_service." + provider + "_token"]: "fixture",
+      "decision_service.token": "unused",
+      ["decision_service." + (provider === "bailian" ? "ustc" : "bailian") + "_token"]: "unused",
+      ...(provider === "bailian" ? {
+        "decision_service.bailian_workspace_id": "ws-demo",
+        "decision_service.bailian_region": "cn-beijing",
+      } : {}),
+    });
+    await state.click();
+    const draft = state.calls[0][1];
+    assert.equal(draft.provider, provider);
+    assert.equal(draft[provider + "_token"], "fixture");
+    assert.equal(draft.token, undefined);
+    assert.ok(!Object.values(draft).includes("unused"));
+    if (provider === "bailian") {
+      assert.equal(draft.bailian_workspace_id, "ws-demo");
+      assert.equal(draft.bailian_region, "cn-beijing");
+    }
+  }
+});

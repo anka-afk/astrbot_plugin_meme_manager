@@ -2,6 +2,10 @@
 
 本文件记录 AstrBot 表情包管理器的主要版本更新，最新版本排在最前。
 
+## 未发布
+
+- 决策服务新增阿里云百炼 `decision-model` 和中国科大大模型公共服务平台 `decision`，辅助配图和自动收集均可使用。两家分别保存密钥，可在设置中心测试连接。[#248](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/248)
+
 ## v5.6.0
 
 - **后台插件可以直接选图和发图**。定时任务等后台插件可通过 `anka/meme_manager:meme-send` 服务调用 `pick_meme` 获取原图路径，或调用 `send_meme` 仅发送图片。服务按目标会话和人格选包，遵守自动配图概率、数量上限及「仅通过工具发送表情」设置。需使用支持插件间服务的 AstrBot，并在「模式」中选择「额外辅助」。旧版宿主可继续使用原有联动接口。[接入示例](https://github.com/anka-afk/astrbot_plugin_meme_manager/blob/v5.6.0/DEVELOPMENT.md#后台选图与发图) · [#245](https://github.com/anka-afk/astrbot_plugin_meme_manager/issues/245)

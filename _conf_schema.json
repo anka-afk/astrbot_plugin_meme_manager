@@ -203,7 +203,7 @@
     }
   },
   "decision_service": {
-    "description": "决策服务（System One / Cloudflare）",
+    "description": "决策服务",
     "type": "object",
     "hint": "辅助配图与自动收集共用一份服务配置，分别决定是否使用；打开或保存设置不会发起收费推理",
     "items": {
@@ -211,8 +211,33 @@
         "description": "服务提供方",
         "type": "string",
         "default": "systemone",
-        "options": ["systemone", "cloudflare"],
-        "hint": "systemone 使用 System One 决策服务；cloudflare 使用 Workers AI 的 clef 系列决策模型"
+        "options": ["systemone", "cloudflare", "bailian", "ustc"],
+        "hint": "systemone 使用 System One，cloudflare 使用 Workers AI，bailian 使用阿里云百炼 decision-model，ustc 使用中国科大 decision"
+      },
+      "bailian_workspace_id": {
+        "description": "百炼业务空间 ID",
+        "type": "string",
+        "default": "",
+        "hint": "从百炼控制台复制业务空间 ID，只填 ID，无需填写域名或路径"
+      },
+      "bailian_region": {
+        "description": "百炼地域",
+        "type": "string",
+        "default": "cn-beijing",
+        "options": ["cn-beijing", "ap-southeast-1", "us-east-1", "eu-central-1", "ap-northeast-1", "cn-hongkong"],
+        "hint": "选择与业务空间和 API Key 一致的地域"
+      },
+      "bailian_token": {
+        "description": "百炼 API Key",
+        "type": "string",
+        "default": "",
+        "hint": "仅百炼使用，模型固定为 decision-model"
+      },
+      "ustc_token": {
+        "description": "中国科大平台 API Key",
+        "type": "string",
+        "default": "",
+        "hint": "仅中国科大使用。请在 llm.ustc.edu.cn 获取有 decision 权限的项目密钥，并确保机器人可访问校内服务"
       },
       "account_id": {
         "description": "Cloudflare 账户 ID",
@@ -224,7 +249,7 @@
         "description": "服务基础地址",
         "type": "string",
         "default": "https://system-one.dev/v1",
-        "hint": "仅 System One 使用：填写 v1 基础地址，客户端追加 systemone；Cloudflare 提供方忽略此字段"
+        "hint": "仅 System One 使用：填写 v1 基础地址，客户端追加 systemone"
       },
       "token": {
         "description": "服务密钥",
@@ -236,7 +261,7 @@
         "description": "决策模型 ID",
         "type": "string",
         "default": "",
-        "hint": "System One 填写目录中的准确模型 ID；Cloudflare 填写 clef、clef-flash 或 clef-omni；不根据名称推断能力或自动切换模型。「测试连接」会用当前填写值发送一次极小请求"
+        "hint": "System One 填写目录中的准确模型 ID，Cloudflare 填写 clef、clef-flash 或 clef-omni。百炼和中国科大使用固定模型，忽略此项。「测试连接」会用当前填写值发送一次极小请求"
       },
       "timeout": {
         "description": "单次任务总超时（秒）",

@@ -43,6 +43,8 @@ const server = createServer(async (request, response) => {
             "secret",
             "password",
             "token",
+            "bailian_token",
+            "ustc_token",
             "access_key_id",
             "secret_access_key",
           ].includes(key);
